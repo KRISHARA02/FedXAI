@@ -1,0 +1,71 @@
+# FedXAI Default Configuration File
+
+seed: 42
+
+dataset:
+  name: "Mock_ADNI"
+  use_mock: true
+  num_subjects: 60
+  visits_per_subject: ["m00", "m06", "m12"]
+  train_split: 0.70
+  val_split: 0.15
+  test_split: 0.15
+
+  mri:
+    image_shape: [1, 32, 32, 32]
+    normalization: "minmax"
+
+  clinical:
+    numerical_features: ["age", "mmse", "cdr_sb", "adas_cog13", "faq"]
+    categorical_features: ["gender", "apoe4"]
+    scaling: "standard"
+    impute_strategy: "median"
+
+  target:
+    num_classes: 3
+    class_names: ["CN", "MCI", "AD"]
+
+model:
+  mri_encoder:
+    architecture: "3d_cnn"
+    in_channels: 1
+    channels_list: [16, 32, 64, 128]
+    feature_dim: 128
+    dropout: 0.2
+
+  clinical_net:
+    architecture: "mlp"
+    in_features: 7
+    hidden_dims: [64, 32]
+    feature_dim: 32
+    dropout: 0.1
+
+  fusion:
+    architecture: "concatenation"
+    fusion_hidden_dims: [64, 32]
+    dropout: 0.2
+
+training:
+  batch_size: 16
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  epochs: 5
+  optimizer: "adamw"
+  scheduler: "none"
+  device: "auto"
+  save_dir: "experiments"
+
+federated_learning:
+  algorithm: "fedavg"
+  num_clients: 3
+  clients_per_round: 3
+  num_rounds: 5
+  local_epochs: 2
+  local_batch_size: 16
+  learning_rate: 0.001
+  partition_strategy: "iid"  # 'iid' or 'non_iid'
+  client_ratios: [0.60, 0.25, 0.15]
+  min_fit_clients: 2
+
+evaluation:
+  metrics: ["accuracy", "precision", "recall", "f1", "roc_auc", "confusion_matrix"]
