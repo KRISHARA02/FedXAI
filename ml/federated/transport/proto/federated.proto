@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package fedxai.federated;
+
+// Representation of a single PyTorch parameter tensor
+message TensorProto {
+    string name = 1;
+    repeated int64 shape = 2;
+    string dtype = 3;
+    bytes data_bytes = 4;
+}
+
+// Client registration
+message RegisterRequest {
+    string client_id = 1;
+    string client_name = 2;
+    int32 num_samples = 3;
+    string auth_token = 4;
+}
+
+message RegisterResponse {
+    bool success = 1;
+    string message = 2;
+    string session_id = 3;
+}
+
+// Client heartbeat
+message HeartbeatRequest {
+    string client_id = 1;
+    string session_id = 2;
+    int32 current_round = 3;
+}
+
+message HeartbeatResponse {
+    string status = 1;
+    int32 server_round = 2;
+    string action = 3; // 'WAIT', 'TRAIN', 'DISCONNECTED'
+}
+
+// Global model retrieval
+message GetGlobalModelRequest {
+    string client_id = 1;
+    string session_id = 2;
+    int32 round = 3;
+}
+
+message GetGlobalModelResponse {
+    int32 round = 1;
+    string model_type = 2;
+    repeated TensorProto tensors = 3;
+}
+
+// Local model update submission
+message SubmitModelUpdateRequest {
+    string client_id = 1;
+    string session_id = 2;
+    int32 round = 3;
+    int32 num_samples = 4;
+    repeated TensorProto tensors = 5;
+    string metrics_json = 6;
+    string privacy_meta_json = 7;
+}
+
+message SubmitModelUpdateResponse {
+    bool success = 1;
+    string message = 2;
+}
+
+// Round status query
+message GetRoundStatusRequest {
+    int32 round = 1;
+}
+
+message GetRoundStatusResponse {
+    int32 round = 1;
+    string status = 2;
+    int32 num_updates_received = 3;
+}
+
+// Federated gRPC Service Interface
+service FederatedService {
+    rpc RegisterClient(RegisterRequest) returns (RegisterResponse);
+    rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+    rpc GetGlobalModel(GetGlobalModelRequest) returns (GetGlobalModelResponse);
+    rpc SubmitModelUpdate(SubmitModelUpdateRequest) returns (SubmitModelUpdateResponse);
+    rpc GetRoundStatus(GetRoundStatusRequest) returns (GetRoundStatusResponse);
+}

@@ -1,8 +1,4 @@
-"""Federated Learning Service for FedXAI Phase 6.
-
-Manages background thread execution of multi-client federated simulations,
-monitoring round-by-round client/global metrics, and saving global model checkpoints.
-"""
+"""Federated Learning Service for FedXAI Phase 9 with gRPC Distributed Support."""
 
 from datetime import datetime, timezone
 import json
@@ -19,6 +15,7 @@ from backend.app.schemas.federated import (
 )
 from ml.federated.coordinator import FederatedCoordinator
 from ml.utils.logger import setup_logger
+from ml.utils.security_logger import get_security_logger
 
 
 class FederatedJobRecord:
@@ -35,6 +32,7 @@ class FederatedJobRecord:
         self.request_config = request.model_dump()
         self.latest_round_metrics: Optional[FederatedRoundMetrics] = None
         self.best_global_f1: float = 0.0
+        self.privacy_accounting: Optional[Dict[str, Any]] = None
         self.rounds_history: List[FederatedRoundMetrics] = []
         self.experiment_dir = exp_dir
         self.error_message: Optional[str] = None
@@ -55,6 +53,7 @@ class FederatedJobRecord:
                 configuration=self.request_config,
                 latest_round_metrics=self.latest_round_metrics,
                 best_global_f1=self.best_global_f1,
+                privacy_accounting=self.privacy_accounting,
                 experiment_dir=self.experiment_dir,
                 error_message=self.error_message,
             )
@@ -91,9 +90,11 @@ class FederatedService:
             raise ValueError("Local epochs must be between 1 and 20.")
         if request.algorithm.lower() != "fedavg":
             raise ValueError(f"Unsupported aggregation algorithm: '{request.algorithm}'. Baseline is 'fedavg'.")
+        if request.fl_mode.lower() not in ["simulated", "distributed"]:
+            raise ValueError(f"Unsupported FL mode: '{request.fl_mode}'. Expected 'simulated' or 'distributed'.")
 
     def start_federated_job(self, request: FederatedStartRequest) -> str:
-        """Validate configuration, initialize FL experiment directory, and launch background FL simulation."""
+        """Validate configuration, initialize FL experiment directory, and launch background FL simulation/gRPC execution."""
         self.validate_request(request)
 
         timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -105,7 +106,6 @@ class FederatedService:
         job_id = f"fl_job_{exp_name}"
         job_record = FederatedJobRecord(job_id=job_id, request=request, exp_dir=exp_dir)
 
-        # Save config.yaml
         config_path = os.path.join(exp_dir, "config.yaml")
         with open(config_path, "w", encoding="utf-8") as f:
             yaml.dump(
@@ -121,7 +121,6 @@ class FederatedService:
         with self._lock:
             self.jobs[job_id] = job_record
 
-        # Launch background worker thread
         thread = threading.Thread(
             target=self._execute_federated_background,
             args=(job_record,),
@@ -137,12 +136,18 @@ class FederatedService:
             f"FLJob_{job.job_id}",
             log_file=os.path.join(job.experiment_dir, "logs", "fl_execution.log"),
         )
+        sec_logger = get_security_logger()
 
         with job.lock:
             job.status = "running"
             job.started_at = datetime.now(timezone.utc).isoformat()
 
-        logger.info(f"Background Federated Job {job.job_id} Started.")
+        logger.info(f"Background Federated Job {job.job_id} Started ({job.request_config.get('fl_mode', 'simulated').upper()} Mode).")
+        sec_logger.info(
+            f"[SECURITY] Launched Federated Job {job.job_id} | "
+            f"Mode: {job.request_config.get('fl_mode')} | "
+            f"DP Enabled: {job.request_config.get('dp_enabled', False)}"
+        )
 
         try:
             def round_callback(round_data: Dict[str, Any]) -> None:
@@ -153,6 +158,7 @@ class FederatedService:
                         num_samples=int(up["num_samples"]),
                         status=str(up["status"]),
                         metrics={k: float(v) for k, v in up["metrics"].items()},
+                        privacy_meta=up.get("privacy_meta"),
                     )
                     for up in round_data["client_updates"]
                 ]
@@ -162,12 +168,14 @@ class FederatedService:
                     selected_clients=list(round_data["selected_clients"]),
                     client_updates=client_updates,
                     global_metrics={k: float(v) for k, v in round_data["global_metrics"].items() if isinstance(v, (int, float))},
+                    privacy_accounting=round_data.get("privacy_accounting"),
                     checkpoint_path=str(round_data["checkpoint_path"]),
                 )
 
                 with job.lock:
                     job.current_round = round_metrics.round
                     job.latest_round_metrics = round_metrics
+                    job.privacy_accounting = round_data.get("privacy_accounting")
                     job.rounds_history.append(round_metrics)
 
                     g_f1 = round_metrics.global_metrics.get("f1_score", 0.0)
@@ -185,6 +193,12 @@ class FederatedService:
                 learning_rate=job.request_config.get("learning_rate", 0.001),
                 partition_strategy=job.request_config.get("partition_strategy", "iid"),
                 model_type=job.request_config.get("model", "multimodal"),
+                dp_enabled=job.request_config.get("dp_enabled", False),
+                dp_clip_norm=job.request_config.get("dp_clip_norm", 1.0),
+                dp_noise_multiplier=job.request_config.get("dp_noise_multiplier", 1.1),
+                dp_delta=job.request_config.get("dp_delta", 1e-5),
+                fl_mode=job.request_config.get("fl_mode", "simulated"),
+                grpc_port=job.request_config.get("grpc_port", 50051),
                 seed=job.request_config.get("seed", 42),
                 save_dir=job.experiment_dir,
                 logger=logger,
@@ -226,6 +240,8 @@ class FederatedService:
                         "created_at": job.created_at,
                         "completed_at": job.completed_at,
                         "best_global_f1": job.best_global_f1,
+                        "privacy_accounting": job.privacy_accounting,
+                        "fl_mode": job.request_config.get("fl_mode"),
                     },
                     f,
                     indent=2,

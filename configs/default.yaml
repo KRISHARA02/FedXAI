@@ -67,5 +67,11 @@ federated_learning:
   client_ratios: [0.60, 0.25, 0.15]
   min_fit_clients: 2
 
+  privacy:
+    dp_enabled: false         # Toggle DP on/off for baseline comparisons
+    dp_clip_norm: 1.0         # Maximum L2 update clip threshold C
+    dp_noise_multiplier: 1.1  # Gaussian noise multiplier sigma
+    dp_delta: 0.00001         # Target privacy delta (1e-5)
+
 evaluation:
   metrics: ["accuracy", "precision", "recall", "f1", "roc_auc", "confusion_matrix"]

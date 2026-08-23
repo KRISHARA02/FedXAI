@@ -14,6 +14,15 @@ export const Federated: React.FC = () => {
   const [partitionStrategy, setPartitionStrategy] = useState<string>('iid');
   const [modelType, setModelType] = useState<string>('multimodal');
 
+  // Privacy State (Phase 8)
+  const [dpEnabled, setDpEnabled] = useState<boolean>(true);
+  const [dpClipNorm, setDpClipNorm] = useState<number>(1.0);
+  const [dpNoiseMultiplier, setDpNoiseMultiplier] = useState<number>(1.1);
+
+  // Distributed gRPC State (Phase 9)
+  const [flMode, setFlMode] = useState<string>('distributed');
+  const [grpcPort, setGrpcPort] = useState<number>(50051);
+
   // Job Monitoring State
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<FederatedJobStatusResponse | null>(null);
@@ -71,6 +80,12 @@ export const Federated: React.FC = () => {
         algorithm,
         partition_strategy: partitionStrategy,
         model: modelType,
+        dp_enabled: dpEnabled,
+        dp_clip_norm: Number(dpClipNorm),
+        dp_noise_multiplier: Number(dpNoiseMultiplier),
+        dp_delta: 0.00001,
+        fl_mode: flMode,
+        grpc_port: Number(grpcPort),
       });
 
       setActiveJobId(res.job_id);
@@ -96,9 +111,9 @@ export const Federated: React.FC = () => {
 
   return (
     <div style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto' }}>
-      <h2 style={{ color: '#f8fafc', marginBottom: '0.5rem' }}>Decentralized Federated Learning Orchestrator</h2>
+      <h2 style={{ color: '#f8fafc', marginBottom: '0.5rem' }}>Real Distributed Federated Learning Orchestrator (gRPC)</h2>
       <p style={{ color: '#94a3b8', marginBottom: '2rem' }}>
-        Simulate privacy-preserving multi-hospital federated learning using FedAvg parameter aggregation without centralizing raw medical data.
+        Orchestrate multi-hospital federated learning across networked gRPC client processes using FedAvg parameter aggregation, Differential Privacy (DP) clipping, and binary Protobuf tensor transport.
       </p>
 
       {error && (
@@ -109,11 +124,39 @@ export const Federated: React.FC = () => {
 
       {/* 1. CONFIGURATION FORM */}
       <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '8px', padding: '1.5rem', marginBottom: '2rem' }}>
-        <h3 style={{ margin: '0 0 1.25rem 0', color: '#f8fafc', fontSize: '1.1rem' }}>Federated Simulation Configuration</h3>
+        <h3 style={{ margin: '0 0 1.25rem 0', color: '#f8fafc', fontSize: '1.1rem' }}>Distributed gRPC & Privacy Configuration</h3>
         <form onSubmit={handleStartSimulation} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem', alignItems: 'end' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '0.4rem', fontWeight: 600 }}>
-              Target Model Architecture
+              Execution Mode
+            </label>
+            <select
+              value={flMode}
+              onChange={(e) => setFlMode(e.target.value)}
+              disabled={submitting || (jobStatus?.status === 'running' || jobStatus?.status === 'queued')}
+              style={{ width: '100%', background: '#0f172a', border: '1px solid #38bdf8', color: '#38bdf8', padding: '0.6rem', borderRadius: '6px', fontWeight: 600 }}
+            >
+              <option value="distributed">Distributed Network (gRPC Transport)</option>
+              <option value="simulated">Simulated In-Process (Local)</option>
+            </select>
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '0.4rem', fontWeight: 600 }}>
+              gRPC Listening Port
+            </label>
+            <input
+              type="number"
+              value={grpcPort}
+              onChange={(e) => setGrpcPort(Number(e.target.value))}
+              disabled={flMode !== 'distributed' || submitting || (jobStatus?.status === 'running' || jobStatus?.status === 'queued')}
+              style={{ width: '100%', background: '#0f172a', border: '1px solid #334155', color: '#f8fafc', padding: '0.6rem', borderRadius: '6px' }}
+            />
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '0.4rem', fontWeight: 600 }}>
+              Target Architecture
             </label>
             <select
               value={modelType}
@@ -129,7 +172,7 @@ export const Federated: React.FC = () => {
 
           <div>
             <label style={{ display: 'block', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '0.4rem', fontWeight: 600 }}>
-              Simulated Clients (Hospitals)
+              Hospital Client Nodes
             </label>
             <select
               value={numClients}
@@ -143,6 +186,20 @@ export const Federated: React.FC = () => {
             >
               <option value={3}>3 Hospital Nodes (A:60%, B:25%, C:15%)</option>
               <option value={5}>5 Hospital Nodes</option>
+            </select>
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '0.4rem', fontWeight: 600 }}>
+              Aggregation Algorithm
+            </label>
+            <select
+              value={algorithm}
+              onChange={(e) => setAlgorithm(e.target.value)}
+              disabled={submitting || (jobStatus?.status === 'running' || jobStatus?.status === 'queued')}
+              style={{ width: '100%', background: '#0f172a', border: '1px solid #334155', color: '#f8fafc', padding: '0.6rem', borderRadius: '6px' }}
+            >
+              <option value="fedavg">FedAvg (Baseline)</option>
             </select>
           </div>
 
@@ -178,7 +235,7 @@ export const Federated: React.FC = () => {
 
           <div>
             <label style={{ display: 'block', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '0.4rem', fontWeight: 600 }}>
-              Learning Rate
+              Local Learning Rate
             </label>
             <input
               type="number"
@@ -192,18 +249,53 @@ export const Federated: React.FC = () => {
             />
           </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '0.4rem', fontWeight: 600 }}>
-              Aggregation Algorithm
-            </label>
-            <select
-              value={algorithm}
-              onChange={(e) => setAlgorithm(e.target.value)}
-              disabled={submitting || (jobStatus?.status === 'running' || jobStatus?.status === 'queued')}
-              style={{ width: '100%', background: '#0f172a', border: '1px solid #334155', color: '#f8fafc', padding: '0.6rem', borderRadius: '6px' }}
-            >
-              <option value="fedavg">FedAvg (Weighted Parameter Averaging)</option>
-            </select>
+          {/* Differential Privacy Section */}
+          <div style={{ gridColumn: '1 / -1', background: '#0f172a', padding: '1rem', borderRadius: '6px', border: '1px solid #334155', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <input
+                type="checkbox"
+                id="dp_toggle"
+                checked={dpEnabled}
+                onChange={(e) => setDpEnabled(e.target.checked)}
+                disabled={submitting || (jobStatus?.status === 'running' || jobStatus?.status === 'queued')}
+                style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+              />
+              <label htmlFor="dp_toggle" style={{ color: '#38bdf8', fontWeight: 600, fontSize: '0.9rem', cursor: 'pointer' }}>
+                Enable Differential Privacy (DP)
+              </label>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '0.2rem' }}>
+                Clip Norm Threshold (C)
+              </label>
+              <input
+                type="number"
+                step={0.1}
+                min={0.1}
+                max={10.0}
+                value={dpClipNorm}
+                onChange={(e) => setDpClipNorm(Number(e.target.value))}
+                disabled={!dpEnabled || submitting || (jobStatus?.status === 'running' || jobStatus?.status === 'queued')}
+                style={{ width: '100%', background: '#1e293b', border: '1px solid #334155', color: '#f8fafc', padding: '0.4rem', borderRadius: '4px' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '0.2rem' }}>
+                Gaussian Noise Scale (σ)
+              </label>
+              <input
+                type="number"
+                step={0.1}
+                min={0.0}
+                max={5.0}
+                value={dpNoiseMultiplier}
+                onChange={(e) => setDpNoiseMultiplier(Number(e.target.value))}
+                disabled={!dpEnabled || submitting || (jobStatus?.status === 'running' || jobStatus?.status === 'queued')}
+                style={{ width: '100%', background: '#1e293b', border: '1px solid #334155', color: '#f8fafc', padding: '0.4rem', borderRadius: '4px' }}
+              />
+            </div>
           </div>
 
           <div>
@@ -242,7 +334,7 @@ export const Federated: React.FC = () => {
         </form>
       </div>
 
-      {/* 2. ACTIVE SIMULATION MONITOR */}
+      {/* 2. ACTIVE SIMULATION & PRIVACY ACCOUNTING MONITOR */}
       {jobStatus && (
         <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '8px', padding: '1.5rem', marginBottom: '2rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '1rem' }}>
@@ -252,7 +344,7 @@ export const Federated: React.FC = () => {
                 <StatusBadge status={jobStatus.status} />
               </div>
               <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                Algorithm: <strong>FedAvg</strong> | Partitioning: <strong style={{ textTransform: 'uppercase' }}>{jobStatus.configuration.partition_strategy}</strong> | Clients: {jobStatus.configuration.num_clients}
+                Mode: <strong style={{ color: '#38bdf8' }}>{jobStatus.configuration.fl_mode?.toUpperCase() || 'SIMULATED'}</strong> | Algorithm: <strong>FedAvg</strong> | DP: <strong style={{ color: jobStatus.configuration.dp_enabled ? '#4ade80' : '#f87171' }}>{jobStatus.configuration.dp_enabled ? 'ENABLED' : 'DISABLED'}</strong> | gRPC Port: <strong>{jobStatus.configuration.grpc_port || 50051}</strong>
               </span>
             </div>
 
@@ -284,7 +376,20 @@ export const Federated: React.FC = () => {
             </div>
           </div>
 
-          {/* Hospital Client Status Cards */}
+          {/* Privacy Budget Accounting Card */}
+          {jobStatus.privacy_accounting && (
+            <div style={{ background: '#0f172a', border: '1px solid #0284c7', borderRadius: '6px', padding: '1rem', marginBottom: '1.5rem' }}>
+              <h4 style={{ margin: '0 0 0.5rem 0', color: '#38bdf8', fontSize: '0.9rem' }}>🛡️ Differential Privacy Budget Accounting (Rényi DP)</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '1rem', fontSize: '0.8rem', color: '#cbd5e1' }}>
+                <div>Epsilon (ε): <strong style={{ color: '#4ade80', fontSize: '1.1rem' }}>{jobStatus.privacy_accounting.epsilon}</strong></div>
+                <div>Delta (δ): <strong style={{ color: '#a855f7' }}>{jobStatus.privacy_accounting.delta}</strong></div>
+                <div>Clip Norm (C): <strong>{jobStatus.privacy_accounting.clip_norm}</strong></div>
+                <div>Noise Scale (σ): <strong>{jobStatus.privacy_accounting.noise_multiplier}</strong></div>
+              </div>
+            </div>
+          )}
+
+          {/* Hospital Client Cards */}
           {jobStatus.latest_round_metrics && (
             <div style={{ marginBottom: '1.5rem' }}>
               <h4 style={{ margin: '0 0 0.75rem 0', color: '#cbd5e1', fontSize: '0.9rem' }}>Participating Hospital Clients (Round {jobStatus.latest_round_metrics.round}):</h4>
@@ -299,6 +404,11 @@ export const Federated: React.FC = () => {
                       <span>Samples: <strong style={{ color: '#f8fafc' }}>{client.num_samples}</strong></span>
                       <span>Local Train Loss: <strong style={{ color: '#f43f5e' }}>{client.metrics.train_loss?.toFixed(4) || 'N/A'}</strong></span>
                       <span>Local Val F1: <strong style={{ color: '#4ade80' }}>{client.metrics.f1?.toFixed(4) || 'N/A'}</strong></span>
+                      {client.privacy_meta && (
+                        <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                          L2 Norm: {client.privacy_meta.update_l2_norm} | Clipped: {client.privacy_meta.is_clipped ? 'Yes' : 'No'}
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -352,9 +462,9 @@ export const Federated: React.FC = () => {
           {/* Completed Checkpoint Summary */}
           {jobStatus.status === 'completed' && (
             <div style={{ marginTop: '1.5rem', background: '#064e3b', border: '1px solid #047857', borderRadius: '8px', padding: '1.25rem', color: '#ecfdf5' }}>
-              <h4 style={{ margin: '0 0 0.5rem 0', color: '#6ee7b7' }}>🎉 Federated Simulation Completed</h4>
+              <h4 style={{ margin: '0 0 0.5rem 0', color: '#6ee7b7' }}>🎉 Real Distributed Federated Simulation Completed</h4>
               <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.85rem' }}>
-                Best Global F1 Score: <strong>{jobStatus.best_global_f1.toFixed(4)}</strong> | FedAvg aggregation converged successfully.
+                Best Global F1 Score: <strong>{jobStatus.best_global_f1.toFixed(4)}</strong> | DP Epsilon: <strong>{jobStatus.privacy_accounting?.epsilon}</strong>
               </p>
               <div style={{ fontSize: '0.8rem', background: '#022c22', padding: '0.5rem 0.75rem', borderRadius: '4px' }}>
                 Experiment Folder: <code>{jobStatus.experiment_dir}</code>

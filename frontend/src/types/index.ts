@@ -112,6 +112,12 @@ export interface FederatedStartRequest {
   algorithm: string;
   partition_strategy: string;
   model: string;
+  dp_enabled?: boolean;
+  dp_clip_norm?: number;
+  dp_noise_multiplier?: number;
+  dp_delta?: number;
+  fl_mode?: string;
+  grpc_port?: number;
   seed?: number;
 }
 
@@ -127,6 +133,7 @@ export interface ClientRoundMetrics {
   num_samples: number;
   status: string;
   metrics: Record<string, number>;
+  privacy_meta?: Record<string, any>;
 }
 
 export interface FederatedRoundMetrics {
@@ -134,6 +141,7 @@ export interface FederatedRoundMetrics {
   selected_clients: string[];
   client_updates: ClientRoundMetrics[];
   global_metrics: Record<string, number>;
+  privacy_accounting?: Record<string, any>;
   checkpoint_path: string;
 }
 
@@ -148,6 +156,7 @@ export interface FederatedJobStatusResponse {
   configuration: Record<string, any>;
   latest_round_metrics?: FederatedRoundMetrics;
   best_global_f1: number;
+  privacy_accounting?: Record<string, any>;
   experiment_dir?: string;
   error_message?: string;
 }
