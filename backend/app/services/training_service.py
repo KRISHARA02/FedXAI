@@ -159,15 +159,37 @@ class TrainingService:
         )
 
         with job.lock:
+            if job.is_cancelled or job.status == "cancelled":
+                job.status = "cancelled"
+                if not job.completed_at:
+                    job.completed_at = datetime.now(timezone.utc).isoformat()
+                logger.info("Job marked as CANCELLED before starting background thread.")
+                self._save_experiment_artifacts(job)
+                return
             job.status = "running"
             job.started_at = datetime.now(timezone.utc).isoformat()
 
         logger.info(f"Background Training Job {job.job_id} Started.")
 
+        def _check_early_cancellation() -> bool:
+            """Check if job has been cancelled during initialization phases."""
+            with job.lock:
+                if job.is_cancelled or job.status == "cancelled":
+                    job.status = "cancelled"
+                    if not job.completed_at:
+                        job.completed_at = datetime.now(timezone.utc).isoformat()
+                    logger.info("Job marked as CANCELLED during initialization.")
+                    return True
+            return False
+
         try:
             config = load_config()
             seed = job.request_config.get("seed", 42)
             set_seed(seed)
+
+            if _check_early_cancellation():
+                self._save_experiment_artifacts(job)
+                return
 
             # 1. Dataset setup
             dataset_cfg = config.dataset
@@ -178,6 +200,11 @@ class TrainingService:
                 mri_shape=mri_shape,
                 seed=seed,
             )
+
+            if _check_early_cancellation():
+                self._save_experiment_artifacts(job)
+                return
+
             train_ds, val_ds, _ = split_dataset_by_subject(
                 dataset,
                 train_ratio=dataset_cfg.get("train_split", 0.70),
@@ -186,10 +213,18 @@ class TrainingService:
                 seed=seed,
             )
 
+            if _check_early_cancellation():
+                self._save_experiment_artifacts(job)
+                return
+
             batch_size = job.request_config.get("batch_size", 16)
             train_loader, val_loader, _ = create_dataloaders(
                 train_ds, val_ds, val_ds, batch_size=batch_size, shuffle_train=True
             )
+
+            if _check_early_cancellation():
+                self._save_experiment_artifacts(job)
+                return
 
             num_classes = dataset_cfg.get("target", {}).get("num_classes", 3)
             num_epochs = job.request_config.get("epochs", 5)
@@ -222,7 +257,7 @@ class TrainingService:
                         )
 
             def check_cancellation() -> bool:
-                return job.is_cancelled
+                return job.is_cancelled or job.status == "cancelled"
 
             # 3. Instantiate model & trainer
             if job.model_name == "multimodal":
@@ -270,13 +305,19 @@ class TrainingService:
                     logger=logger,
                 )
 
+            if _check_early_cancellation():
+                self._save_experiment_artifacts(job)
+                return
+
             # 4. Fit model
             trainer.fit(num_epochs=num_epochs)
 
             # 5. Finalize job state
             with job.lock:
-                if job.is_cancelled:
+                if job.is_cancelled or job.status == "cancelled":
                     job.status = "cancelled"
+                    if not job.completed_at:
+                        job.completed_at = datetime.now(timezone.utc).isoformat()
                     logger.info("Job marked as CANCELLED.")
                 else:
                     job.status = "completed"
@@ -340,8 +381,9 @@ class TrainingService:
                 return False
             with job.lock:
                 job.is_cancelled = True
-                if job.status == "queued":
-                    job.status = "cancelled"
+                job.status = "cancelled"
+                if not job.completed_at:
+                    job.completed_at = datetime.now(timezone.utc).isoformat()
             return True
 
     def get_job_metrics(self, job_id: str) -> Optional[List[EpochMetrics]]:
