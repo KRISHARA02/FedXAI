@@ -139,8 +139,16 @@ class FederatedService:
         sec_logger = get_security_logger()
 
         with job.lock:
+            if job.is_cancelled or job.status == "cancelled":
+                job.status = "cancelled"
+                if not job.completed_at:
+                    job.completed_at = datetime.now(timezone.utc).isoformat()
+                logger.info("FL Job marked as CANCELLED before thread execution.")
+                self._save_fl_experiment_artifacts(job)
+                return
             job.status = "running"
             job.started_at = datetime.now(timezone.utc).isoformat()
+
 
         logger.info(f"Background Federated Job {job.job_id} Started ({job.request_config.get('fl_mode', 'simulated').upper()} Mode).")
         sec_logger.info(

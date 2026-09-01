@@ -218,3 +218,28 @@ export interface ExplainabilityResponse {
   clinical_explanation: ClinicalExplanation;
   multimodal_explanation: MultimodalExplanation;
 }
+
+export interface PatientDiagnosisRequest {
+  checkpoint_path?: string;
+  age: number;
+  gender: string;
+  mmse: number;
+  cdr_sb: number;
+  adas_cog13: number;
+  faq: number;
+  apoe4: number;
+  mri_source?: string;
+  sample_index?: number;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  email: string;
+  role: 'ADMIN' | 'RESEARCHER' | 'CLIENT' | 'ANONYMOUS';
+  title: string;
+  organization: string;
+  avatarUrl?: string;
+  token: string;
+}
+

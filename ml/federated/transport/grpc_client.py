@@ -27,6 +27,8 @@ class FederatedGRPCClientNode:
         num_samples: int,
         server_address: str = "127.0.0.1:50051",
         auth_token: str = "token_hosp_a_89f1",
+        ssl_enabled: bool = False,
+        ca_cert_path: Optional[str] = None,
         device: str = "auto",
         logger: Optional[logging.Logger] = None,
     ):
@@ -36,6 +38,8 @@ class FederatedGRPCClientNode:
         self.num_samples = num_samples
         self.server_address = server_address
         self.auth_token = auth_token
+        self.ssl_enabled = ssl_enabled
+        self.ca_cert_path = ca_cert_path
         self.device = device
         self.logger = logger or setup_logger(f"gRPC_Client_{client_id}")
         self.sec_logger = get_security_logger()
@@ -56,8 +60,16 @@ class FederatedGRPCClientNode:
 
     def connect(self) -> bool:
         """Establish gRPC connection and authenticate/register with Coordinator Server."""
+        import os
         try:
-            self.channel = grpc.insecure_channel(self.server_address)
+            if self.ssl_enabled and self.ca_cert_path and os.path.exists(self.ca_cert_path):
+                with open(self.ca_cert_path, "rb") as cf:
+                    root_certs = cf.read()
+                credentials = grpc.ssl_channel_credentials(root_certificates=root_certs)
+                self.channel = grpc.secure_channel(self.server_address, credentials)
+            else:
+                self.channel = grpc.insecure_channel(self.server_address)
+
             self.stub = federated_pb2_grpc.FederatedServiceStub(self.channel)
 
             req = federated_pb2.RegisterRequest(
@@ -78,6 +90,7 @@ class FederatedGRPCClientNode:
         except Exception as e:
             self.logger.error(f"[{self.client_name}] Failed to connect to gRPC server at {self.server_address}: {e}")
             return False
+
 
     def fetch_global_model(self, target_round: int) -> Tuple[Dict[str, torch.Tensor], str]:
         """Fetch and deserialize global model parameters for target_round from gRPC Coordinator."""

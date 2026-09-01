@@ -1,7 +1,8 @@
 """Pydantic schemas for Phase 5 Centralized Training Service."""
 
+import math
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class TrainingStartRequest(BaseModel):
@@ -14,6 +15,15 @@ class TrainingStartRequest(BaseModel):
     optimizer: str = Field(default="adamw", description="Optimizer type")
     scheduler: str = Field(default="none", description="Learning rate scheduler type")
     seed: int = Field(default=42, description="Random seed")
+
+    @field_validator("learning_rate")
+    @classmethod
+    def validate_learning_rate(cls, v: float) -> float:
+        if math.isnan(v) or math.isinf(v):
+            raise ValueError("Learning rate must be a finite number.")
+        return v
+
+
 
 
 class EpochMetrics(BaseModel):

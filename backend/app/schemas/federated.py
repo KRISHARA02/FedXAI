@@ -1,7 +1,6 @@
-"""Pydantic schemas for Phase 9 Real Distributed Federated Learning via gRPC."""
-
+import math
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class FederatedStartRequest(BaseModel):
@@ -26,6 +25,22 @@ class FederatedStartRequest(BaseModel):
     fl_mode: str = Field(default="simulated", description="Execution mode ('simulated' or 'distributed')")
     grpc_port: int = Field(default=50051, description="gRPC Coordinator Server Port")
     seed: int = Field(default=42, description="Random seed")
+
+    @field_validator("model")
+    @classmethod
+    def validate_model_type(cls, v: str) -> str:
+        allowed = ("multimodal", "mri", "clinical")
+        if v.lower() not in allowed:
+            raise ValueError(f"Invalid model architecture '{v}'. Must be one of: {allowed}")
+        return v.lower()
+
+    @field_validator("learning_rate", "dp_clip_norm", "dp_noise_multiplier", "dp_delta")
+    @classmethod
+    def validate_finite_floats(cls, v: float) -> float:
+        if math.isnan(v) or math.isinf(v):
+            raise ValueError("Parameter must be a finite number.")
+        return v
+
 
 
 class ClientRoundMetrics(BaseModel):

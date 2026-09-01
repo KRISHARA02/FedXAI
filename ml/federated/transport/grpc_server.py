@@ -156,24 +156,54 @@ class FederatedGRPCCoordinatorServicer(federated_pb2_grpc.FederatedServiceServic
 class FederatedGRPCServer:
     """gRPC Coordinator Server Manager handling lifecycle and listening socket."""
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 50051, logger: Optional[logging.Logger] = None):
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 50051,
+        ssl_enabled: bool = False,
+        server_cert_path: Optional[str] = None,
+        server_key_path: Optional[str] = None,
+        logger: Optional[logging.Logger] = None,
+    ):
         self.host = host
         self.port = port
+        self.ssl_enabled = ssl_enabled
+        self.server_cert_path = server_cert_path
+        self.server_key_path = server_key_path
         self.logger = logger or setup_logger("gRPC_Server")
         self.servicer = FederatedGRPCCoordinatorServicer(logger=self.logger)
         self.server: Optional[grpc.Server] = None
 
     def start(self) -> None:
-        """Start background gRPC server."""
+        """Start background gRPC server with optional TLS support."""
+        import os
         self.server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
         federated_pb2_grpc.add_FederatedServiceServicer_to_server(self.servicer, self.server)
         bind_address = f"{self.host}:{self.port}"
-        self.server.add_insecure_port(bind_address)
+
+        if (
+            self.ssl_enabled
+            and self.server_cert_path
+            and self.server_key_path
+            and os.path.exists(self.server_cert_path)
+            and os.path.exists(self.server_key_path)
+        ):
+            with open(self.server_key_path, "rb") as kf:
+                private_key = kf.read()
+            with open(self.server_cert_path, "rb") as cf:
+                certificate_chain = cf.read()
+            credentials = grpc.ssl_server_credentials([(private_key, certificate_chain)])
+            self.server.add_secure_port(bind_address, credentials)
+            self.logger.info(f"gRPC Coordinator Server listening securely (TLS) on {bind_address}")
+        else:
+            self.server.add_insecure_port(bind_address)
+            self.logger.info(f"gRPC Coordinator Server listening on {bind_address}")
+
         self.server.start()
-        self.logger.info(f"gRPC Coordinator Server listening on {bind_address}")
 
     def stop(self, grace: float = 1.0) -> None:
         """Stop gRPC server."""
         if self.server:
             self.server.stop(grace=grace)
             self.logger.info("gRPC Coordinator Server stopped.")
+

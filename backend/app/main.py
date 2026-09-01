@@ -1,7 +1,10 @@
-"""FastAPI Backend Application Entry Point for FedXAI."""
-
-from fastapi import FastAPI
+import math
+import time
+from typing import Dict, List
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from backend.app.api.routes import (
     datasets_router,
     explainability_router,
@@ -19,13 +22,83 @@ app = FastAPI(
     description="Privacy-Preserving Multimodal Deep Learning for Alzheimer's Disease Diagnosis REST API",
 )
 
-# Configure CORS Middleware for Vite Frontend
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Sanitize RequestValidationError details to prevent json.dumps crashes on NaN/Inf floats."""
+    errors = []
+    for err in exc.errors():
+        err_copy = dict(err)
+        if "input" in err_copy:
+            inp = err_copy["input"]
+            if isinstance(inp, float) and (math.isnan(inp) or math.isinf(inp)):
+                err_copy["input"] = str(inp)
+        errors.append(err_copy)
+    return JSONResponse(
+        status_code=422,
+        content={"detail": errors},
+    )
+
+
+# 1. Rate Limiting Middleware (Sliding Window per IP)
+_rate_limit_store: Dict[str, List[float]] = {}
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    client_ip = request.client.host if request.client else "127.0.0.1"
+    now = time.time()
+    window = 60.0
+
+    if client_ip not in _rate_limit_store:
+        _rate_limit_store[client_ip] = []
+
+    # Filter timestamps within sliding window
+    _rate_limit_store[client_ip] = [t for t in _rate_limit_store[client_ip] if now - t < window]
+
+    if len(_rate_limit_store[client_ip]) >= settings.RATE_LIMIT_PER_MINUTE:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Too many requests. Rate limit exceeded."},
+            headers={"Retry-After": "60"},
+        )
+
+    _rate_limit_store[client_ip].append(now)
+    return await call_next(request)
+
+
+# 2. Maximum Payload Size Protection Middleware
+@app.middleware("http")
+async def enforce_max_body_size(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > settings.MAX_REQUEST_SIZE_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": "Request payload exceeds maximum allowed size."},
+        )
+    return await call_next(request)
+
+
+# 3. HTTP Security Headers Middleware
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+# Configure Restricted CORS Middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=settings.CORS_ALLOW_METHODS,
+    allow_headers=settings.CORS_ALLOW_HEADERS,
 )
 
 # Register API Routers
@@ -46,3 +119,4 @@ def root() -> dict:
         "docs": "/docs",
         "health": f"{settings.API_PREFIX}/health",
     }
+
