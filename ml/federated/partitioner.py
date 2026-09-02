@@ -100,7 +100,7 @@ def partition_dataset_for_clients(
             subset,
             batch_size=batch_size,
             shuffle=True,
-            drop_last=False,
+            drop_last=(len(sample_indices) > batch_size),
         )
 
         client_partitions[client_id] = {

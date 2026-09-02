@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+    load_dotenv(override=True)
 except ImportError:
     pass
 
@@ -69,11 +69,13 @@ class Settings(BaseModel):
     RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "100"))
     MAX_REQUEST_SIZE_BYTES: int = int(os.getenv("MAX_REQUEST_SIZE_BYTES", str(10 * 1024 * 1024)))  # 10MB
 
-    # gRPC TLS Settings
-    GRPC_SSL_ENABLED: bool = os.getenv("GRPC_SSL_ENABLED", "false").lower() in ("true", "1", "yes")
-    GRPC_SERVER_CERT_PATH: Optional[str] = os.getenv("GRPC_SERVER_CERT_PATH", None)
-    GRPC_SERVER_KEY_PATH: Optional[str] = os.getenv("GRPC_SERVER_KEY_PATH", None)
-    GRPC_CA_CERT_PATH: Optional[str] = os.getenv("GRPC_CA_CERT_PATH", None)
+    # SMTP Email Settings
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "")
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER: str = os.getenv("SMTP_USER", "")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "FedXAI Security <noreply@fedxai.health>")
+    SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "true").lower() in ("true", "1", "yes")
 
 
 settings = Settings()

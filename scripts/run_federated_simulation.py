@@ -11,28 +11,47 @@ from ml.utils.logger import setup_logger
 from ml.utils.seed import set_seed
 
 
+import argparse
+
 def main() -> None:
     """Run FedAvg federated learning simulation across simulated healthcare clients."""
+    parser = argparse.ArgumentParser(description="Run Federated Learning Simulation for FedXAI")
+    parser.add_argument("--model-type", choices=["clinical", "multimodal", "mri"], default="clinical")
+    parser.add_argument("--dataset-path", default="data/adni_clinical_merged.csv")
+    parser.add_argument("--num-clients", type=int, default=5)
+    parser.add_argument("--clients-per-round", type=int, default=3)
+    parser.add_argument("--num-rounds", type=int, default=5)
+    parser.add_argument("--local-epochs", type=int, default=2)
+    parser.add_argument("--lr", type=float, default=0.001)
+    parser.add_argument("--partition-strategy", choices=["iid", "non_iid"], default="non_iid")
+    parser.add_argument("--enable-dp", action="store_true", default=False)
+    parser.add_argument("--clip-norm", type=float, default=1.0)
+    parser.add_argument("--noise-multiplier", type=float, default=1.1)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+
     config = load_config()
     logger = setup_logger(
         "FederatedSimulationExperiment",
         log_file="logs/federated_simulation_experiment.log",
     )
 
-    fl_cfg = config.federated_learning
-    seed = config.seed
+    seed = args.seed
     set_seed(seed)
-
-    save_dir = os.path.join(config.training.get("save_dir", "experiments"), "fl_baseline_run")
+    save_dir = os.path.join("experiments", "fl_adni_run")
 
     coordinator = FederatedCoordinator(
-        num_clients=fl_cfg.get("num_clients", 3),
-        clients_per_round=fl_cfg.get("clients_per_round", 3),
-        num_rounds=fl_cfg.get("num_rounds", 5),
-        local_epochs=fl_cfg.get("local_epochs", 2),
-        learning_rate=fl_cfg.get("learning_rate", 0.001),
-        partition_strategy=fl_cfg.get("partition_strategy", "iid"),
-        model_type="multimodal",
+        num_clients=args.num_clients,
+        clients_per_round=args.clients_per_round,
+        num_rounds=args.num_rounds,
+        local_epochs=args.local_epochs,
+        learning_rate=args.lr,
+        partition_strategy=args.partition_strategy,
+        model_type=args.model_type,
+        dp_enabled=args.enable_dp,
+        dp_clip_norm=args.clip_norm,
+        dp_noise_multiplier=args.noise_multiplier,
+        dataset_path=args.dataset_path if os.path.exists(args.dataset_path) else None,
         seed=seed,
         save_dir=save_dir,
         logger=logger,
@@ -41,7 +60,7 @@ def main() -> None:
     history = coordinator.run_federated_simulation()
 
     print("\n" + "=" * 80)
-    print("FEDXAI PHASE 6 FEDERATED LEARNING SIMULATION SUMMARY")
+    print("FEDXAI FEDERATED LEARNING SIMULATION SUMMARY")
     print("=" * 80)
     header = f"{'Round':<8} | {'Clients':<12} | {'Global Acc':<12} | {'Global F1':<12} | {'Global ROC-AUC':<12}"
     print(header)

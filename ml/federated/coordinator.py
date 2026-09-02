@@ -46,6 +46,8 @@ class FederatedCoordinator:
         grpc_port: int = 50051,
         seed: int = 42,
         save_dir: str = "experiments",
+        dataset: Optional[Any] = None,
+        dataset_path: Optional[str] = None,
         logger: Optional[object] = None,
         round_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         cancellation_token: Optional[Callable[[], bool]] = None,
@@ -58,6 +60,8 @@ class FederatedCoordinator:
         self.partition_strategy = partition_strategy
         self.model_type = model_type
         self.dp_enabled = dp_enabled
+        self.dataset = dataset
+        self.dataset_path = dataset_path
         self.dp_clip_norm = dp_clip_norm
         self.dp_noise_multiplier = dp_noise_multiplier
         self.dp_delta = dp_delta
@@ -124,19 +128,30 @@ class FederatedCoordinator:
         self.logger.info(f"Clients: {self.num_clients} | Rounds: {self.num_rounds} | DP Enabled: {self.dp_enabled}")
         if self.fl_mode == "distributed":
             self.logger.info(f"gRPC Server Target: {self.grpc_host}:{self.grpc_port}")
-        self.logger.info(f"Privacy Budget: Epsilon (ε) = {privacy_accountant['epsilon']}, Delta (δ) = {self.dp_delta}")
+        self.logger.info(f"Privacy Budget: Epsilon (eps) = {privacy_accountant['epsilon']}, Delta (delta) = {self.dp_delta}")
         self.logger.info("==================================================")
 
         dataset_cfg = config.dataset
         mri_shape = tuple(dataset_cfg.get("mri", {}).get("image_shape", [1, 32, 32, 32]))
         num_classes = dataset_cfg.get("target", {}).get("num_classes", 3)
 
-        dataset = MockADNIDataset(
-            num_subjects=dataset_cfg.get("num_subjects", 60),
-            visits_per_subject=dataset_cfg.get("visits_per_subject", ["m00", "m06", "m12"]),
-            mri_shape=mri_shape,
-            seed=self.seed,
-        )
+        if self.dataset is not None:
+            dataset = self.dataset
+        elif self.dataset_path and os.path.exists(self.dataset_path):
+            from ml.data.real_adni_dataset import RealADNIDataset
+            dataset = RealADNIDataset(
+                csv_path=self.dataset_path,
+                subject_col="subject_id",
+                visit_col="visit_code",
+                label_col="diagnosis_code",
+            )
+        else:
+            dataset = MockADNIDataset(
+                num_subjects=dataset_cfg.get("num_subjects", 60),
+                visits_per_subject=dataset_cfg.get("visits_per_subject", ["m00", "m06", "m12"]),
+                mri_shape=mri_shape,
+                seed=self.seed,
+            )
 
         train_ds, val_ds, _ = split_dataset_by_subject(
             dataset,
@@ -240,13 +255,22 @@ class FederatedCoordinator:
                 global_model.load_state_dict(global_weights)
 
                 # Global Model Evaluation
-                evaluator = MultimodalTrainer(
-                    model=global_model,
-                    train_loader=global_val_loader,
-                    val_loader=global_val_loader,
-                    device=self.device,
-                    logger=self.logger,
-                )
+                if self.model_type == "clinical":
+                    evaluator = ClinicalTrainer(
+                        model=global_model,
+                        train_loader=global_val_loader,
+                        val_loader=global_val_loader,
+                        device=self.device,
+                        logger=self.logger,
+                    )
+                else:
+                    evaluator = MultimodalTrainer(
+                        model=global_model,
+                        train_loader=global_val_loader,
+                        val_loader=global_val_loader,
+                        device=self.device,
+                        logger=self.logger,
+                    )
                 global_metrics = evaluator.validate()
 
                 # Save Checkpoint
@@ -345,13 +369,22 @@ class FederatedCoordinator:
                 global_weights = self.aggregator.aggregate(valid_updates)
                 global_model.load_state_dict(global_weights)
 
-                evaluator = MultimodalTrainer(
-                    model=global_model,
-                    train_loader=global_val_loader,
-                    val_loader=global_val_loader,
-                    device=self.device,
-                    logger=self.logger,
-                )
+                if self.model_type == "clinical":
+                    evaluator = ClinicalTrainer(
+                        model=global_model,
+                        train_loader=global_val_loader,
+                        val_loader=global_val_loader,
+                        device=self.device,
+                        logger=self.logger,
+                    )
+                else:
+                    evaluator = MultimodalTrainer(
+                        model=global_model,
+                        train_loader=global_val_loader,
+                        val_loader=global_val_loader,
+                        device=self.device,
+                        logger=self.logger,
+                    )
                 global_metrics = evaluator.validate()
 
                 checkpoint_path = os.path.join(checkpoints_dir, f"global_round_{fl_round:03d}.pt")

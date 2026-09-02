@@ -36,6 +36,7 @@ node_modules/
 .env.local
 
 # Data & Logs
+data/*.csv
 data/raw/*
 !data/raw/.gitkeep
 data/processed/*

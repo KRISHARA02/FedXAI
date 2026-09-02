@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from backend.app.api.routes import (
+    auth_router,
     datasets_router,
     explainability_router,
     federated_router,
@@ -103,6 +104,7 @@ app.add_middleware(
 
 # Register API Routers
 app.include_router(health_router, prefix=settings.API_PREFIX, tags=["Health"])
+app.include_router(auth_router, prefix=settings.API_PREFIX, tags=["Authentication"])
 app.include_router(models_router, prefix=settings.API_PREFIX, tags=["Models"])
 app.include_router(datasets_router, prefix=settings.API_PREFIX, tags=["Datasets"])
 app.include_router(status_router, prefix=settings.API_PREFIX, tags=["Status"])
