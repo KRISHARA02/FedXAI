@@ -1,0 +1,335 @@
+/* FedXAI Clinical Design System & Authentic Research Workstation Theme */
+/* Engineered to eliminate AI-generator tropes (neon glow, generic glassmorphism) */
+/* and replace them with a human-designed, clinical-grade medical UI. */
+
+:root {
+  /* Color Palette - Clinical Dark Slate & Precision Neutrals */
+  --bg-app: #0b0f17;
+  --bg-surface: #111722;
+  --bg-surface-raised: #161e2e;
+  --bg-surface-hover: #1b263b;
+  --bg-surface-subtle: #0e1420;
+  
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: #1e293b;
+  --border-strong: #2c3a52;
+  --border-focus: #3b82f6;
+
+  /* Text & Contrast */
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-faint: #475569;
+
+  /* Clinical Semantics */
+  --medical-blue: #2563eb;
+  --medical-blue-hover: #1d4ed8;
+  --medical-blue-subtle: rgba(37, 99, 235, 0.12);
+  
+  --status-normal: #10b981;
+  --status-normal-subtle: rgba(16, 185, 129, 0.12);
+  --status-normal-border: rgba(16, 185, 129, 0.25);
+  
+  --status-warning: #f59e0b;
+  --status-warning-subtle: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(245, 158, 11, 0.25);
+  
+  --status-danger: #ef4444;
+  --status-danger-subtle: rgba(239, 68, 68, 0.12);
+  --status-danger-border: rgba(239, 68, 68, 0.25);
+
+  --status-info: #0ea5e9;
+  --status-info-subtle: rgba(14, 165, 233, 0.12);
+
+  /* Elevation Shadows (Crisp, soft, non-neon) */
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 2px 4px 0 rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 4px 8px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -2px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 10px 20px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -4px rgba(0, 0, 0, 0.3);
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  /* Fonts */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Consolas", "Liberation Mono", Menlo, Courier, monospace;
+}
+
+/* Base resets & typography */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.5;
+}
+
+/* Monospace numerals for clinical data */
+.tabular-numbers {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle scrollbars for medical dashboards */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-app);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Authentic Human Component Styles */
+
+/* 1. Clinical Workstation Card */
+.clinical-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.clinical-card:hover {
+  border-color: var(--border-default);
+}
+
+/* 2. PACS / DICOM Viewer Frame */
+.pacs-viewport {
+  background: #000000;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  position: relative;
+  overflow: hidden;
+}
+.pacs-overlay-text {
+  position: absolute;
+  color: #38bdf8;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  line-height: 1.3;
+}
+.pacs-corner-tl { top: 8px; left: 10px; }
+.pacs-corner-tr { top: 8px; right: 10px; text-align: right; }
+.pacs-corner-bl { bottom: 8px; left: 10px; }
+.pacs-corner-br { bottom: 8px; right: 10px; text-align: right; }
+
+/* 3. Professional Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  border: 1px solid transparent;
+  user-select: none;
+  white-space: nowrap;
+}
+.btn:active {
+  transform: translateY(1px);
+}
+
+.btn-primary {
+  background-color: var(--medical-blue);
+  color: #ffffff;
+  border-color: #1d4ed8;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+.btn-primary:hover {
+  background-color: var(--medical-blue-hover);
+  border-color: #1e40af;
+}
+
+.btn-secondary {
+  background-color: var(--bg-surface-raised);
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+.btn-secondary:hover {
+  background-color: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+.btn-ghost:hover {
+  background-color: var(--bg-surface-raised);
+  color: var(--text-primary);
+}
+
+/* 4. Form inputs with medical precision */
+.clinical-input, .clinical-select {
+  background-color: var(--bg-surface-subtle);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  border-radius: var(--radius-md);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.88rem;
+  font-family: var(--font-sans);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  width: 100%;
+}
+.clinical-input:focus, .clinical-select:focus {
+  outline: none;
+  border-color: var(--medical-blue);
+  box-shadow: 0 0 0 3px var(--medical-blue-subtle);
+}
+
+/* 5. Authentic Status Chips */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.status-pill-normal {
+  background-color: var(--status-normal-subtle);
+  color: #34d399;
+  border: 1px solid var(--status-normal-border);
+}
+.status-pill-warning {
+  background-color: var(--status-warning-subtle);
+  color: #fbbf24;
+  border: 1px solid var(--status-warning-border);
+}
+.status-pill-danger {
+  background-color: var(--status-danger-subtle);
+  color: #f87171;
+  border: 1px solid var(--status-danger-border);
+}
+
+/* 6. Navigation Tabs */
+.nav-tab-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: 1px solid transparent;
+  user-select: none;
+}
+.nav-tab-item:hover {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.04);
+}
+.nav-tab-item.active {
+  color: #ffffff;
+  background-color: var(--bg-surface-raised);
+  border-color: var(--border-default);
+  box-shadow: var(--shadow-xs);
+}
+
+/* 7. Universal Clinical Overrides to eradicate AI-generator tropes */
+
+/* Card surfaces */
+div[style*="background: rgb(30, 41, 59)"],
+div[style*="background: #1e293b"],
+div[style*="background:#1e293b"],
+div[style*="backgroundColor: rgb(30, 41, 59)"],
+div[style*="backgroundColor: #1e293b"],
+div[style*="backgroundColor: '#1e293b'"] {
+  background-color: var(--bg-surface) !important;
+  border-color: var(--border-subtle) !important;
+  border-radius: var(--radius-lg) !important;
+}
+
+/* Inner wells and deep container backgrounds */
+div[style*="background: rgb(15, 23, 42)"],
+div[style*="background: #0f172a"],
+div[style*="background:#0f172a"],
+div[style*="backgroundColor: rgb(15, 23, 42)"],
+div[style*="backgroundColor: #0f172a"],
+div[style*="backgroundColor: '#0f172a'"] {
+  background-color: var(--bg-surface-subtle) !important;
+  border-color: var(--border-default) !important;
+}
+
+/* Borders */
+div[style*="border: 1px solid rgb(51, 65, 85)"],
+div[style*="border: 1px solid #334155"],
+div[style*="border:1px solid #334155"],
+div[style*="border: '1px solid #334155'"],
+div[style*="border: 2px dashed #334155"],
+div[style*="borderColor: '#334155'"] {
+  border-color: var(--border-default) !important;
+}
+
+/* Buttons with glowing blue gradients */
+button[style*="linear-gradient(135deg, rgb(2, 132, 199)"],
+button[style*="linear-gradient(135deg, #0284c7"],
+button[style*="linear-gradient(135deg,#0284c7"] {
+  background: var(--medical-blue) !important;
+  border: 1px solid #1d4ed8 !important;
+  color: #ffffff !important;
+  box-shadow: var(--shadow-xs) !important;
+  border-radius: var(--radius-md) !important;
+}
+
+/* Neon text accents replaced with refined slate-blue */
+span[style*="color: rgb(56, 189, 248)"],
+span[style*="color: #38bdf8"],
+strong[style*="color: #38bdf8"],
+div[style*="color: #38bdf8"] {
+  color: #60a5fa !important;
+}
+
+/* Clean, crisp form inputs & selects */
+input[type="number"], input[type="text"], select {
+  background-color: var(--bg-surface-subtle) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+  border-radius: var(--radius-md) !important;
+  padding: 0.5rem 0.75rem !important;
+  font-size: 0.84rem !important;
+}
+input[type="number"]:focus, input[type="text"]:focus, select:focus {
+  border-color: var(--medical-blue) !important;
+  outline: none !important;
+  box-shadow: 0 0 0 2px var(--medical-blue-subtle) !important;
+}
+
+/* Range sliders */
+input[type="range"] {
+  accent-color: var(--medical-blue) !important;
+}
+
+/* Clean typography */
+h1, h2, h3, h4 {
+  letter-spacing: -0.015em;
+}
+

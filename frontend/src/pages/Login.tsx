@@ -10,9 +10,7 @@ import {
   CheckCircle2,
   KeyRound,
   RefreshCw,
-  Sparkles,
   AlertCircle,
-  Building2,
   Stethoscope,
   ChevronRight,
   Fingerprint
@@ -328,6 +326,11 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
                     <div style={{ fontSize: '0.78rem', color: '#94a3b8', lineHeight: 1.4 }}>
                       We sent a 6-digit verification code to <strong style={{ color: '#38bdf8' }}>{email}</strong>. Check your inbox and spam folder.
                     </div>
+                    {demoCodeHint && (
+                      <div style={{ marginTop: '0.4rem', color: '#60a5fa', fontSize: '0.76rem' }}>
+                        Passcode: <strong>{demoCodeHint}</strong>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -605,10 +608,11 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
             <button
               type="button"
+              disabled={googleLoading}
               onClick={() => setGoogleModalOpen(false)}
-              style={{ width: '100%', background: '#f3f4f6', color: '#4b5563', border: 'none', borderRadius: '8px', padding: '0.75rem', fontWeight: 600, fontSize: '0.85rem', cursor: 'pointer' }}
+              style={{ width: '100%', background: '#f3f4f6', color: '#4b5563', border: 'none', borderRadius: '8px', padding: '0.75rem', fontWeight: 600, fontSize: '0.85rem', cursor: googleLoading ? 'not-allowed' : 'pointer' }}
             >
-              Cancel
+              {googleLoading ? 'Connecting...' : 'Cancel'}
             </button>
           </div>
         </div>

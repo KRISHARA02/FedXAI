@@ -31,10 +31,10 @@ interface PresetCase {
 const PRESET_CASES: PresetCase[] = [
   {
     id: 'case_healthy',
-    name: 'Cognitively Normal (Control)',
-    badge: 'Healthy Baseline',
-    badgeColor: '#22c55e',
-    description: '70yo female with intact cognitive function, MMSE 29/30, no functional impairment.',
+    name: 'Cohort Subject #ADNI-101 (Control)',
+    badge: 'Cognitively Normal (CN)',
+    badgeColor: '#10b981',
+    description: '70yo female • MMSE 29/30 • CDR-SB 0.0 • Preserved hippocampal volume, no functional deficit.',
     data: {
       age: 70,
       gender: 'female',
@@ -48,10 +48,10 @@ const PRESET_CASES: PresetCase[] = [
   },
   {
     id: 'case_mci',
-    name: 'Mild Cognitive Impairment (MCI)',
-    badge: 'Early Prodromal',
+    name: 'Cohort Subject #ADNI-204 (Prodromal)',
+    badge: 'Mild Cognitive Impairment (MCI)',
     badgeColor: '#f59e0b',
-    description: '74yo male presenting with mild episodic memory loss, MMSE 25/30, CDR-SB 1.5, APOE4 heterozygous.',
+    description: '74yo male • MMSE 25/30 • CDR-SB 1.5 • Early episodic memory deficit, APOE-ε4 heterozygous.',
     data: {
       age: 74,
       gender: 'male',
@@ -65,10 +65,10 @@ const PRESET_CASES: PresetCase[] = [
   },
   {
     id: 'case_ad',
-    name: 'Probable Alzheimer\'s Disease (AD)',
-    badge: 'Severe Clinical Risk',
+    name: 'Cohort Subject #ADNI-309 (Dementia)',
+    badge: 'Alzheimer\'s Disease (AD)',
     badgeColor: '#ef4444',
-    description: '79yo female with significant cognitive decline, MMSE 17/30, CDR-SB 5.5, ADAS-Cog 38, APOE4 homozygous.',
+    description: '79yo female • MMSE 17/30 • CDR-SB 5.5 • Marked temporal lobe atrophy, APOE-ε4 homozygous.',
     data: {
       age: 79,
       gender: 'female',
@@ -257,53 +257,71 @@ export const Diagnosis: React.FC = () => {
   return (
     <div style={{ maxWidth: '1440px', margin: '0 auto', padding: '2rem 1.5rem' }}>
       {/* Header Banner */}
-      <div style={{ marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
+      {/* Header Banner */}
+      <div style={{ marginBottom: '1.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.4rem' }}>
-            <span style={{ background: '#0284c7', color: '#ffffff', fontSize: '0.75rem', padding: '0.2rem 0.6rem', borderRadius: '999px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Live Clinical AI Studio
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem' }}>
+            <span style={{ 
+              background: 'rgba(37, 99, 235, 0.12)', 
+              color: '#60a5fa', 
+              fontSize: '0.7rem', 
+              padding: '0.15rem 0.5rem', 
+              borderRadius: '4px', 
+              fontWeight: 600, 
+              border: '1px solid rgba(59, 130, 246, 0.25)' 
+            }}>
+              Clinical Diagnostic Station
             </span>
-            <span style={{ color: '#64748b', fontSize: '0.85rem' }}>File Upload & Patient Diagnosis</span>
+            <span style={{ color: '#64748b', fontSize: '0.78rem' }}>Multimodal 3D MRI + Cognitive Biomarkers</span>
           </div>
-          <h1 style={{ fontSize: '1.85rem', fontWeight: 800, color: '#f8fafc', margin: '0 0 0.4rem 0' }}>
-            Patient Diagnosis & Medical Report Studio
+          <h1 style={{ fontSize: '1.6rem', fontWeight: 700, color: '#f8fafc', margin: '0 0 0.35rem 0', letterSpacing: '-0.02em' }}>
+            Patient Diagnostic Assessment &amp; XAI Analysis
           </h1>
-          <p style={{ color: '#94a3b8', fontSize: '0.95rem', margin: 0, maxWidth: '850px' }}>
-            Upload patient clinical lab reports (.csv / .json) and 3D structural MRI scans (.nii / .pt / .npy) for real-time multimodal deep learning diagnosis, 3D Grad-CAM brain visualization, and SHAP risk factor breakdown.
+          <p style={{ color: '#94a3b8', fontSize: '0.88rem', margin: 0, maxWidth: '850px', lineHeight: 1.5 }}>
+            Evaluate patient cognitive decline risk by fusing volumetric 3D structural brain MRI with clinical test batteries. Outputs 3-stage clinical classification (CN, MCI, AD), 3D Grad-CAM localization heatmaps, and SHAP biomarker decompositions.
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={downloadSampleReportCsv}
-            style={{
-              background: '#1e293b',
-              border: '1px solid #334155',
-              color: '#38bdf8',
-              padding: '0.6rem 1rem',
-              borderRadius: '8px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              fontSize: '0.82rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
+            className="btn btn-secondary"
+            style={{ fontSize: '0.8rem', padding: '0.45rem 0.85rem' }}
           >
-            <Download size={16} />
-            Download Sample CSV Report
+            <Download size={14} />
+            Download Sample CSV
           </button>
-          <div style={{ background: '#1e293b', border: '1px solid #334155', padding: '0.6rem 1rem', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <ShieldCheck size={18} color="#22c55e" />
-            <span style={{ fontSize: '0.8rem', color: '#cbd5e1' }}>HIPAA Privacy Guarded</span>
+          <div style={{ 
+            background: '#111722', 
+            border: '1px solid #1e293b', 
+            padding: '0.45rem 0.85rem', 
+            borderRadius: '6px', 
+            display: 'flex', 
+            alignItems: 'center', 
+            gap: '0.45rem',
+            fontSize: '0.78rem'
+          }}>
+            <ShieldCheck size={16} color="#10b981" />
+            <span style={{ color: '#cbd5e1' }}>HIPAA Protocol Guarded</span>
           </div>
         </div>
       </div>
 
       {error && (
-        <div style={{ background: '#451a1a', border: '1px solid #991b1b', color: '#fca5a5', padding: '1rem 1.25rem', borderRadius: '8px', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <AlertTriangle size={20} color="#f87171" />
+        <div style={{ 
+          background: 'rgba(239, 68, 68, 0.08)', 
+          border: '1px solid rgba(239, 68, 68, 0.25)', 
+          color: '#f87171', 
+          padding: '0.85rem 1rem', 
+          borderRadius: '6px', 
+          marginBottom: '1.5rem', 
+          display: 'flex', 
+          alignItems: 'center', 
+          gap: '0.65rem',
+          fontSize: '0.85rem'
+        }}>
+          <AlertTriangle size={18} color="#f87171" />
           <div>
             <strong>Diagnostic Error:</strong> {error}
           </div>
@@ -311,55 +329,66 @@ export const Diagnosis: React.FC = () => {
       )}
 
       {fileParseNotice && (
-        <div style={{ background: '#064e3b', border: '1px solid #047857', color: '#6ee7b7', padding: '0.85rem 1.25rem', borderRadius: '8px', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem' }}>
-            <CheckCircle2 size={18} color="#4ade80" />
+        <div style={{ 
+          background: 'rgba(16, 185, 129, 0.08)', 
+          border: '1px solid rgba(16, 185, 129, 0.25)', 
+          color: '#34d399', 
+          padding: '0.75rem 1rem', 
+          borderRadius: '6px', 
+          marginBottom: '1.5rem', 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'space-between',
+          fontSize: '0.84rem'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <CheckCircle2 size={16} color="#10b981" />
             <span>{fileParseNotice}</span>
           </div>
-          <button type="button" onClick={() => setFileParseNotice(null)} style={{ background: 'transparent', border: 'none', color: '#6ee7b7', cursor: 'pointer' }}>
-            <X size={16} />
+          <button type="button" onClick={() => setFileParseNotice(null)} style={{ background: 'transparent', border: 'none', color: '#34d399', cursor: 'pointer' }}>
+            <X size={15} />
           </button>
         </div>
       )}
 
       {/* Preset Fast-Select Toolbar */}
-      <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '12px', padding: '1.25rem', marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.8rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Sparkles size={16} color="#38bdf8" />
-            <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#e2e8f0', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Clinical Benchmark Presets (One-Click)
+      <div className="clinical-card" style={{ padding: '1.15rem', marginBottom: '1.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <Sparkles size={15} color="#3b82f6" />
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#cbd5e1', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+              Standard Clinical Benchmark Presets
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.4rem', background: '#0f172a', padding: '0.25rem', borderRadius: '6px' }}>
+          <div style={{ display: 'flex', gap: '0.25rem', background: '#090d15', padding: '0.2rem', borderRadius: '5px', border: '1px solid #1e293b' }}>
             <button
               type="button"
               onClick={() => setInputMode('form')}
               style={{
-                background: inputMode === 'form' ? '#0284c7' : 'transparent',
-                color: inputMode === 'form' ? '#ffffff' : '#94a3b8',
+                background: inputMode === 'form' ? '#1e293b' : 'transparent',
+                color: inputMode === 'form' ? '#f8fafc' : '#64748b',
                 border: 'none',
-                padding: '0.3rem 0.75rem',
+                padding: '0.3rem 0.65rem',
                 borderRadius: '4px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
+                fontSize: '0.74rem',
+                fontWeight: 500,
                 cursor: 'pointer',
               }}
             >
-              Interactive Form
+              Manual Entry
             </button>
             <button
               type="button"
               onClick={() => setInputMode('upload')}
               style={{
-                background: inputMode === 'upload' ? '#0284c7' : 'transparent',
-                color: inputMode === 'upload' ? '#ffffff' : '#94a3b8',
+                background: inputMode === 'upload' ? '#1e293b' : 'transparent',
+                color: inputMode === 'upload' ? '#f8fafc' : '#64748b',
                 border: 'none',
-                padding: '0.3rem 0.75rem',
+                padding: '0.3rem 0.65rem',
                 borderRadius: '4px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
+                fontSize: '0.74rem',
+                fontWeight: 500,
                 cursor: 'pointer',
               }}
             >
@@ -368,29 +397,31 @@ export const Diagnosis: React.FC = () => {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem' }}>
           {PRESET_CASES.map((preset) => (
             <button
               key={preset.id}
               onClick={() => loadPreset(preset)}
               type="button"
               style={{
-                background: '#0f172a',
-                border: '1px solid #334155',
-                borderRadius: '8px',
-                padding: '0.9rem',
+                background: '#0d121c',
+                border: '1px solid #1e293b',
+                borderRadius: '6px',
+                padding: '0.75rem 0.85rem',
                 textAlign: 'left',
                 cursor: 'pointer',
-                transition: 'all 0.2s ease',
+                transition: 'all 0.15s ease',
               }}
+              onMouseEnter={(e) => (e.currentTarget.style.borderColor = '#2c3a52')}
+              onMouseLeave={(e) => (e.currentTarget.style.borderColor = '#1e293b')}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                <strong style={{ color: '#f8fafc', fontSize: '0.9rem' }}>{preset.name}</strong>
-                <span style={{ fontSize: '0.7rem', padding: '0.15rem 0.5rem', borderRadius: '4px', background: `${preset.badgeColor}20`, color: preset.badgeColor, fontWeight: 700 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+                <strong style={{ color: '#f1f5f9', fontSize: '0.82rem' }}>{preset.name}</strong>
+                <span style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem', borderRadius: '3px', background: `${preset.badgeColor}15`, color: preset.badgeColor, fontWeight: 600, border: `1px solid ${preset.badgeColor}30` }}>
                   {preset.badge}
                 </span>
               </div>
-              <p style={{ fontSize: '0.78rem', color: '#94a3b8', margin: 0, lineHeight: 1.4 }}>
+              <p style={{ fontSize: '0.75rem', color: '#8896ab', margin: 0, lineHeight: 1.4 }}>
                 {preset.description}
               </p>
             </button>
@@ -674,33 +705,26 @@ export const Diagnosis: React.FC = () => {
             <button
               type="submit"
               disabled={loading}
+              className="btn btn-primary"
               style={{
-                background: loading ? '#475569' : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                color: '#ffffff',
-                border: 'none',
-                padding: '0.9rem 1.5rem',
-                borderRadius: '8px',
-                fontSize: '1rem',
-                fontWeight: 700,
+                width: '100%',
+                padding: '0.75rem 1.25rem',
+                fontSize: '0.92rem',
+                fontWeight: 600,
                 cursor: loading ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.6rem',
-                boxShadow: '0 4px 12px rgba(2, 132, 199, 0.3)',
-                transition: 'all 0.2s ease',
+                opacity: loading ? 0.7 : 1,
               }}
             >
               {loading ? (
                 <>
-                  <Activity size={20} className="animate-spin" />
-                  Running Neural Fusion & 3D Grad-CAM...
+                  <Activity size={18} className="animate-spin" />
+                  Computing Multimodal Assessment &amp; 3D Grad-CAM...
                 </>
               ) : (
                 <>
-                  <Brain size={20} />
-                  EXECUTE MULTIMODAL DIAGNOSIS
-                  <ArrowRight size={18} />
+                  <Brain size={18} />
+                  Run Multimodal Assessment
+                  <ArrowRight size={16} />
                 </>
               )}
             </button>
@@ -710,61 +734,70 @@ export const Diagnosis: React.FC = () => {
         {/* RIGHT COLUMN: REAL-TIME DIAGNOSTIC REPORT */}
         <div>
           {!diagnosisResult && !loading && (
-            <div style={{ background: '#1e293b', border: '2px dashed #334155', borderRadius: '12px', padding: '3.5rem 2rem', textAlign: 'center', color: '#64748b' }}>
-              <Brain size={48} color="#475569" style={{ margin: '0 auto 1rem auto' }} />
-              <h3 style={{ color: '#94a3b8', margin: '0 0 0.5rem 0' }}>No Active Diagnosis Generated</h3>
-              <p style={{ fontSize: '0.9rem', maxWidth: '420px', margin: '0 auto 1.5rem auto' }}>
-                Upload a test report CSV / 3D MRI scan or select a preset, then click <strong>"Execute Multimodal Diagnosis"</strong>.
+            <div className="clinical-card" style={{ padding: '3rem 2rem', textAlign: 'center', color: '#64748b' }}>
+              <Brain size={42} color="#334155" style={{ margin: '0 auto 0.85rem auto' }} />
+              <h3 style={{ color: '#cbd5e1', margin: '0 0 0.4rem 0', fontSize: '1.05rem', fontWeight: 600 }}>
+                No Active Assessment Generated
+              </h3>
+              <p style={{ fontSize: '0.84rem', maxWidth: '380px', margin: '0 auto 1.25rem auto', color: '#8896ab' }}>
+                Select a clinical benchmark preset or enter patient cognitive scores, then click <strong>&quot;Run Multimodal Assessment&quot;</strong>.
               </p>
               <button
                 type="button"
+                className="btn btn-secondary"
                 onClick={() => loadPreset(PRESET_CASES[1])}
-                style={{ background: '#0f172a', border: '1px solid #334155', color: '#38bdf8', padding: '0.5rem 1rem', borderRadius: '6px', fontSize: '0.85rem', cursor: 'pointer', fontWeight: 600 }}
+                style={{ fontSize: '0.8rem', padding: '0.45rem 0.85rem' }}
               >
-                Quick Load MCI Demo Case
+                Load MCI Benchmark Case
               </button>
             </div>
           )}
 
           {diagnosisResult && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               {/* PRIMARY DIAGNOSTIC CARD */}
-              <div style={{ background: '#1e293b', border: `1px solid ${getPredictionColor(diagnosisResult.prediction.class_name)}`, borderRadius: '12px', padding: '1.5rem', boxShadow: '0 8px 24px rgba(0,0,0,0.3)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+              <div 
+                className="clinical-card" 
+                style={{ 
+                  padding: '1.35rem', 
+                  borderLeft: `4px solid ${getPredictionColor(diagnosisResult.prediction.class_name)}` 
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
                   <div>
-                    <span style={{ fontSize: '0.75rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}>
-                      Multimodal Diagnosis Result
+                    <span style={{ fontSize: '0.72rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}>
+                      Consensus Diagnostic Classification
                     </span>
-                    <h2 style={{ margin: '0.2rem 0', color: getPredictionColor(diagnosisResult.prediction.class_name), fontSize: '1.8rem', fontWeight: 800 }}>
+                    <h2 style={{ margin: '0.2rem 0', color: getPredictionColor(diagnosisResult.prediction.class_name), fontSize: '1.5rem', fontWeight: 700 }}>
                       {diagnosisResult.prediction.class_name}
                     </h2>
-                    <span style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
-                      Diagnostic Confidence: <strong style={{ color: '#ffffff', fontSize: '1.1rem' }}>{(diagnosisResult.prediction.confidence * 100).toFixed(1)}%</strong>
+                    <span style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>
+                      Diagnostic Confidence: <strong className="tabular-numbers" style={{ color: '#ffffff', fontSize: '1rem' }}>{(diagnosisResult.prediction.confidence * 100).toFixed(1)}%</strong>
                     </span>
                   </div>
 
-                  <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '8px', padding: '0.75rem 1rem', fontSize: '0.8rem', color: '#94a3b8' }}>
-                    <div>Model: <strong style={{ color: '#38bdf8' }}>{diagnosisResult.model_info.model_type}</strong></div>
+                  <div style={{ background: '#0d121c', border: '1px solid #1e293b', borderRadius: '6px', padding: '0.6rem 0.85rem', fontSize: '0.75rem', color: '#8896ab' }}>
+                    <div>Model: <strong style={{ color: '#f1f5f9' }}>{diagnosisResult.model_info.model_type}</strong></div>
                     <div>Checkpoint: <code style={{ color: '#cbd5e1' }}>{diagnosisResult.model_info.checkpoint_path.split(/[\\/]/).pop()}</code></div>
                   </div>
                 </div>
 
                 {/* Class Probability Distribution */}
                 <div>
-                  <span style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 600, display: 'block', marginBottom: '0.5rem' }}>
+                  <span style={{ fontSize: '0.74rem', color: '#8896ab', fontWeight: 600, display: 'block', marginBottom: '0.4rem' }}>
                     Class Probability Distribution (Softmax):
                   </span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                     {Object.entries(diagnosisResult.prediction.probabilities).map(([cls, prob]) => {
                       const pct = Math.round(prob * 100);
                       const isSelected = cls === diagnosisResult.prediction.class_name;
                       return (
                         <div key={cls}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: isSelected ? '#f8fafc' : '#94a3b8', marginBottom: '0.2rem' }}>
-                            <span style={{ fontWeight: isSelected ? 700 : 400 }}>{cls}</span>
-                            <strong>{pct}%</strong>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: isSelected ? '#f8fafc' : '#8896ab', marginBottom: '0.15rem' }}>
+                            <span style={{ fontWeight: isSelected ? 600 : 400 }}>{cls}</span>
+                            <strong className="tabular-numbers">{pct}%</strong>
                           </div>
-                          <div style={{ width: '100%', height: '6px', background: '#0f172a', borderRadius: '3px', overflow: 'hidden' }}>
+                          <div style={{ width: '100%', height: '5px', background: '#090d15', borderRadius: '2px', overflow: 'hidden' }}>
                             <div style={{ width: `${pct}%`, height: '100%', background: getPredictionColor(cls) }} />
                           </div>
                         </div>
@@ -775,28 +808,30 @@ export const Diagnosis: React.FC = () => {
               </div>
 
               {/* 3D GRAD-CAM HEATMAP VISUALIZER */}
-              <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '12px', padding: '1.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <Layers size={18} color="#38bdf8" />
-                    <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '1rem' }}>3D Structural MRI Grad-CAM Localization</h3>
+              <div className="clinical-card" style={{ padding: '1.25rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <Layers size={16} color="#3b82f6" />
+                    <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '0.92rem', fontWeight: 600 }}>
+                      3D Neuroimaging Grad-CAM Localization
+                    </h3>
                   </div>
 
                   {/* Slice Selector Buttons */}
-                  <div style={{ display: 'flex', gap: '0.4rem', background: '#0f172a', padding: '0.25rem', borderRadius: '6px' }}>
+                  <div style={{ display: 'flex', gap: '0.2rem', background: '#090d15', padding: '0.2rem', borderRadius: '5px', border: '1px solid #1e293b' }}>
                     {(['axial', 'sagittal', 'coronal'] as const).map((view) => (
                       <button
                         key={view}
                         type="button"
                         onClick={() => setActiveSliceView(view)}
                         style={{
-                          background: activeSliceView === view ? '#0284c7' : 'transparent',
-                          color: activeSliceView === view ? '#ffffff' : '#94a3b8',
+                          background: activeSliceView === view ? '#1e293b' : 'transparent',
+                          color: activeSliceView === view ? '#ffffff' : '#64748b',
                           border: 'none',
-                          padding: '0.3rem 0.75rem',
-                          borderRadius: '4px',
-                          fontSize: '0.75rem',
-                          fontWeight: 600,
+                          padding: '0.25rem 0.6rem',
+                          borderRadius: '3px',
+                          fontSize: '0.72rem',
+                          fontWeight: 500,
                           cursor: 'pointer',
                           textTransform: 'capitalize',
                         }}
@@ -807,89 +842,108 @@ export const Diagnosis: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.75rem', marginBottom: '0.85rem' }}>
                   {(['axial', 'sagittal', 'coronal'] as const).map((view) => (
                     <div
                       key={view}
                       onClick={() => setActiveSliceView(view)}
                       style={{
-                        background: '#0f172a',
-                        border: `2px solid ${activeSliceView === view ? '#38bdf8' : '#334155'}`,
-                        borderRadius: '8px',
-                        padding: '0.5rem',
+                        background: '#000000',
+                        border: `1px solid ${activeSliceView === view ? '#3b82f6' : '#1e293b'}`,
+                        borderRadius: '6px',
+                        padding: '0.35rem',
                         cursor: 'pointer',
                         textAlign: 'center',
+                        position: 'relative',
+                        overflow: 'hidden'
                       }}
                     >
                       <img
                         src={diagnosisResult.imaging_explanation.slice_images[view]}
                         alt={`${view} brain slice`}
-                        style={{ width: '100%', borderRadius: '4px', display: 'block' }}
+                        style={{ width: '100%', borderRadius: '3px', display: 'block' }}
                       />
-                      <span style={{ fontSize: '0.72rem', color: activeSliceView === view ? '#38bdf8' : '#94a3b8', fontWeight: 600, display: 'block', marginTop: '0.3rem', textTransform: 'capitalize' }}>
-                        {view} View {activeSliceView === view && '★'}
+                      <div style={{ 
+                        position: 'absolute', 
+                        top: '6px', 
+                        left: '6px', 
+                        fontSize: '9px', 
+                        fontFamily: 'var(--font-mono)', 
+                        color: activeSliceView === view ? '#38bdf8' : '#94a3b8',
+                        background: 'rgba(0,0,0,0.6)',
+                        padding: '1px 4px',
+                        borderRadius: '2px'
+                      }}>
+                        {view.toUpperCase()}
+                      </div>
+                      <span style={{ fontSize: '0.7rem', color: activeSliceView === view ? '#60a5fa' : '#64748b', fontWeight: 500, display: 'block', marginTop: '0.25rem', textTransform: 'capitalize' }}>
+                        {view} Plane {activeSliceView === view && '• Active'}
                       </span>
                     </div>
                   ))}
                 </div>
 
                 <span style={{ fontSize: '0.72rem', color: '#64748b', display: 'block' }}>
-                  Target activation layer: <code>{diagnosisResult.imaging_explanation.target_layer}</code>. High intensity highlights neurodegeneration and ventricular expansion.
+                  Target activation layer: <code style={{ color: '#8896ab' }}>{diagnosisResult.imaging_explanation.target_layer}</code> &bull; High intensity areas highlight hippocampal atrophy and ventricular enlargement.
                 </span>
               </div>
 
               {/* MULTIMODAL MODALITY ABLATION GAUGE */}
-              <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '12px', padding: '1.5rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-                  <Activity size={18} color="#a855f7" />
-                  <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '1rem' }}>Modality Contribution Share</h3>
+              <div className="clinical-card" style={{ padding: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.75rem' }}>
+                  <Activity size={16} color="#3b82f6" />
+                  <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '0.92rem', fontWeight: 600 }}>
+                    Modality Contribution Allocation
+                  </h3>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: '0.3rem', color: '#cbd5e1' }}>
-                      <span>3D Structural MRI Brain Features</span>
-                      <strong style={{ color: '#38bdf8' }}>{diagnosisResult.multimodal_explanation.contributions.mri_percentage}%</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginBottom: '0.25rem', color: '#cbd5e1' }}>
+                      <span>3D Volumetric MRI Features</span>
+                      <strong className="tabular-numbers" style={{ color: '#60a5fa' }}>{diagnosisResult.multimodal_explanation.contributions.mri_percentage}%</strong>
                     </div>
-                    <div style={{ width: '100%', height: '10px', background: '#0f172a', borderRadius: '5px', overflow: 'hidden' }}>
-                      <div style={{ width: `${diagnosisResult.multimodal_explanation.contributions.mri_percentage}%`, height: '100%', background: '#38bdf8' }} />
+                    <div style={{ width: '100%', height: '6px', background: '#090d15', borderRadius: '3px', overflow: 'hidden' }}>
+                      <div style={{ width: `${diagnosisResult.multimodal_explanation.contributions.mri_percentage}%`, height: '100%', background: '#2563eb' }} />
                     </div>
                   </div>
 
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: '0.3rem', color: '#cbd5e1' }}>
-                      <span>Tabular Cognitive & Genetic Scores</span>
-                      <strong style={{ color: '#a855f7' }}>{diagnosisResult.multimodal_explanation.contributions.clinical_percentage}%</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginBottom: '0.25rem', color: '#cbd5e1' }}>
+                      <span>Tabular Cognitive Biomarkers</span>
+                      <strong className="tabular-numbers" style={{ color: '#c084fc' }}>{diagnosisResult.multimodal_explanation.contributions.clinical_percentage}%</strong>
                     </div>
-                    <div style={{ width: '100%', height: '10px', background: '#0f172a', borderRadius: '5px', overflow: 'hidden' }}>
-                      <div style={{ width: `${diagnosisResult.multimodal_explanation.contributions.clinical_percentage}%`, height: '100%', background: '#a855f7' }} />
+                    <div style={{ width: '100%', height: '6px', background: '#090d15', borderRadius: '3px', overflow: 'hidden' }}>
+                      <div style={{ width: `${diagnosisResult.multimodal_explanation.contributions.clinical_percentage}%`, height: '100%', background: '#7c3aed' }} />
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* SHAP CLINICAL FEATURE ATTRIBUTION */}
-              <div style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '12px', padding: '1.5rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-                  <BarChart3 size={18} color="#22c55e" />
-                  <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '1rem' }}>Clinical Feature Attribution (SHAP Decomposition)</h3>
+              <div className="clinical-card" style={{ padding: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.5rem' }}>
+                  <BarChart3 size={16} color="#10b981" />
+                  <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '0.92rem', fontWeight: 600 }}>
+                    Clinical Feature Attribution (SHAP Decomposition)
+                  </h3>
                 </div>
-                <span style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block', marginBottom: '1rem' }}>
-                  Green (+) pushes diagnosis towards {diagnosisResult.prediction.class_name}; Red (-) opposes.
+                <span style={{ fontSize: '0.72rem', color: '#64748b', display: 'block', marginBottom: '0.85rem' }}>
+                  Positive (+) values push diagnosis toward {diagnosisResult.prediction.class_name}; Negative (-) values oppose risk.
                 </span>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {diagnosisResult.clinical_explanation.features.map((feat) => {
                     const isPos = feat.direction === 'positive';
                     const absScore = Math.min(Math.abs(feat.importance) * 100, 100);
                     return (
-                      <div key={feat.feature} style={{ display: 'grid', gridTemplateColumns: '110px 65px 1fr 65px', alignItems: 'center', gap: '0.75rem', fontSize: '0.8rem' }}>
-                        <span style={{ color: '#f8fafc', fontWeight: 600 }}>{feat.feature.toUpperCase()}</span>
-                        <span style={{ color: '#94a3b8' }}>val: {feat.value}</span>
-                        <div style={{ width: '100%', height: '8px', background: '#0f172a', borderRadius: '4px', overflow: 'hidden' }}>
-                          <div style={{ width: `${absScore}%`, height: '100%', background: isPos ? '#22c55e' : '#ef4444' }} />
+                      <div key={feat.feature} style={{ display: 'grid', gridTemplateColumns: '110px 70px 1fr 65px', alignItems: 'center', gap: '0.65rem', fontSize: '0.78rem' }}>
+                        <span style={{ color: '#e2e8f0', fontWeight: 500 }}>{feat.feature.toUpperCase()}</span>
+                        <span className="tabular-numbers" style={{ color: '#8896ab', fontSize: '0.74rem' }}>val: {feat.value}</span>
+                        <div style={{ width: '100%', height: '6px', background: '#090d15', borderRadius: '3px', overflow: 'hidden' }}>
+                          <div style={{ width: `${absScore}%`, height: '100%', background: isPos ? '#10b981' : '#ef4444' }} />
                         </div>
-                        <span style={{ color: isPos ? '#4ade80' : '#f87171', fontWeight: 700, textAlign: 'right' }}>
+                        <span className="tabular-numbers" style={{ color: isPos ? '#34d399' : '#f87171', fontWeight: 600, textAlign: 'right' }}>
                           {isPos ? `+${feat.importance.toFixed(3)}` : feat.importance.toFixed(3)}
                         </span>
                       </div>
