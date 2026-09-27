@@ -1,9 +1,9 @@
 # FedXAI: Gap Analysis Against PRD v2.2
 
 This analysis compares the code on branch `main` (commit `32eb2b2`) with the
-product requirements document **FEDXAI-PRD-v2.2** (22 Sep 2026). It was written
-before any changes were made. The "Change made" column in the final README/report
-records what was actually done.
+product requirements document **FEDXAI-PRD-v2.2** (22 Sep 2026). Sections 1 to 4
+were written before any change was made. Section 5 records the status after the
+changes, with the code and tests that back each claim.
 
 ## 1. What the existing project is
 
@@ -48,7 +48,7 @@ build the product workflow (API + UI) around a structured-feature pipeline that
 follows the PRD. This is the simplest way to satisfy the PRD without deleting
 completed work.
 
-## 3. Requirement-by-requirement status (before changes)
+## 3. Requirement-by-requirement status (before the changes)
 
 | ID | Requirement (short) | Existing implementation | Status | Planned change |
 |---|---|---|---|---|
@@ -94,3 +94,58 @@ completed work.
 * `RealADNIDataset` silently fabricates an MRI volume when a scan is missing, and
   the diagnosis endpoint fabricates one from the clinical scores.
 * `scripts/prepare_adni_dataset.py` defaults to a Windows path of one developer.
+
+## 5. Requirement mapping after the changes
+
+Status: **Done** = implemented and tested; **Partial** = part of the requirement is
+implemented; **Deviation** = the requirement is met a different way; **Missing** = not
+implemented.
+
+| ID | SRS requirement | Existing implementation (before) | Status now | Change made | Evidence |
+|---|---|---|---|---|---|
+| FR-01 | Rounds across 3+ sites, SCAFFOLD; FedAvg, FedProx, FedNova baselines | FedAvg, 3-5 clients | Partial | SCAFFOLD (option II control variates), FedProx and FedAvg in one module; no Flower, no FedNova | `ml/federated/federation.py`; `test_scaffold_equals_fedavg_in_round_one`; `scripts/compare_aggregation.py` |
+| FR-02 | Train locally, send only weights, count, metrics | Full state dicts returned | Done | Sites send `delta_w`, `delta_c`, `n`, loss, step count | `test_sites_only_send_deltas_counts_and_metrics` |
+| FR-03 | Versioned, checksummed, signed; explicit activation; roll back | `.pt` checkpoints | Done | JSON artefacts, SHA-256 + HMAC-SHA256, activate / roll back; shared-key signature, not PKI | `ml/model_registry.py`; `test_activation_and_rollback`, `test_tampered_artefact_is_refused` |
+| FR-04 | Assessment on the node | API inference | Done | Inference uses the locally stored, verified artefact; no call to the server | `clinical_service.run_assessment` |
+| FR-05 | pMCI probability; CN/MCI/AD staging | CN/MCI/AD only | Done | Two tasks, each with its own versions; progression only for patients recorded as MCI | `TASKS` in `model_registry.py` |
+| FR-06 | PRD 4.3 parameters with units | 7 features | Done | 20 parameters (19 model inputs + ICV) with units and accepted ranges; range validation on entry. Trail Making, GFAP, NfL and middle temporal/fusiform volumes are not included | `ml/data/cohort.py`; `test_out_of_range_values_are_rejected` |
+| FR-07 | ICV adjustment + site harmonisation, frozen in artefact | None | Done | ICV adjustment; ComBat-style location/scale with age and sex kept, fitted from sums (no empirical-Bayes step) | `ml/data/preprocessing.py`; `test_harmonisation_removes_site_offset` |
+| FR-08 | Partial inputs, flag missing, refuse beyond threshold | Median imputation | Done | Missing flags as model inputs; required fields; refusal above 50 % missing | `test_missing_data_rules`, `test_too_much_missing_data_is_refused` |
+| FR-09 | Ranked signed SHAP + plain-language summary | Occlusion labelled SHAP | Done | Shapley values by sampled orderings on the probability scale, grouped per feature; template summary | `ml/explainability/shapley.py`; `test_shapley_matches_closed_form_for_linear_model` |
+| FR-10 | No unexplained result | Not enforced | Done | Result withheld if SHAP fails or does not add up; nothing stored | `test_no_result_without_explanation` |
+| FR-11 | Two-pane clinician screen | Single diagnosis form | Done | Explanation left, patient values right | `frontend/src/pages/PatientWorkspace.tsx` |
+| FR-12 | Agree / uncertain / disagree | None | Done | Stored per assessment with note, user and time | `test_full_assessment_workflow` |
+| FR-13 | Report: assessment, confidence, explanation, model version, advisory | None | Done | HTML report download | `clinical_service.render_report` |
+| FR-14 | Document upload, OCR, confirmation, deletion | None | Missing | Patient app not built | - |
+| FR-15 | Patient app never shows risk | No patient app | Missing | Patient app not built; the clinician UI is the only interface | - |
+| FR-16 | Identical input, identical output at any node | Not tested | Done | Deterministic preprocessing, eval-mode MLP, seeded SHAP | `test_same_input_same_answer_at_two_nodes` |
+| FR-17 | Outbound allow-list, reject locally | Server-side shape check | Done | Guard runs site-side before a payload is "sent"; blocked payloads counted and audited | `ml/federated/egress.py`; `test_egress_guard.py` |
+| FR-18 | DP-SGD, report the budget | Update noise, ad-hoc epsilon | Deviation | Own per-sample clipping + RDP accountant instead of Opacus; epsilon per site in every run | `SiteNode._gradients`, `dp_sgd_epsilon`; `test_epsilon_accountant_behaves` |
+| FR-19 | Append-only, tamper-evident log of data access and federated events | Redacting text log | Done | Hash-chained `audit_log` table: sign-ins, patient views, visits, assessments, feedback, exports, training, activation | `backend/app/core/audit.py`; `test_audit_chain_detects_tampering` |
+| FR-20 | Consortium dashboard: accuracy, privacy, explainability, fairness by age, sex, education | None | Partial | Each run reports per-site metrics, epsilon and recall by education band and sex; no age bands, no explainability score, no separate dashboard | `RunReport.tsx`, `Reports.tsx` |
+| FR-21 | Repeat assessments, change over time | None | Done | Visits per patient; trend table of key scores and p(convert) | `PatientWorkspace.tsx` |
+| FR-22 | Counterfactual query (P2) | None | Done | `what-if` endpoint re-runs edited values without saving | `test_what_if_does_not_store` |
+| FR-23 | Base model v0 on ADNI across its sites | 3D ADNI scripts | Partial | First federated run on the synthetic three-site cohort acts as v1; ADNI access pending | - |
+| FR-24 | Scheduled retraining loop | Manual jobs | Partial | Runs started from the UI; no scheduler | `consortium_service.py` |
+| FR-25 | Release gate: no site worse, epsilon within NFR-05, explicit activation | None | Done | Per-site comparison with the active version (tolerance 0.02) and epsilon <= 5; rejected versions cannot be activated | `release_gate`; `test_release_gate`, `test_rejected_version_cannot_be_activated` |
+| FR-26 to FR-30 | Patient health assistant | None | Missing | Not started (PRD phase 11) | - |
+| FR-31 | Ayurveda (version 2) | None | Missing | Version 2 | - |
+| NFR-01 | Assessment + explanation < 5 s | - | Done | About 25 ms on a laptop CPU | `test_full_assessment_workflow` |
+| NFR-02 | One round, three nodes < 10 min | - | Done | Under 1 s per round in-process | - |
+| NFR-05 | Epsilon <= 5, delta = 1e-5 | - | Done | Enforced by the release gate; defaults give 2.2 to 4.2 | run reports |
+| NFR-06, NFR-07 | Access revocation; AES-256 / TLS 1.3 | - | Missing | Sessions expire after 8 h and accounts can be deactivated in the DB; no encryption at rest or TLS | - |
+| NFR-09 | >= 70 % test coverage | - | Partial | 37 new tests covering every new module; coverage not measured (no coverage tool in requirements) | `tests/` |
+| NFR-10 | No GPU needed | - | Done | Runs on CPU | - |
+| NFR-11 to NFR-14 | Assistant performance and safety | - | Missing | No assistant | - |
+
+### Other issues found in section 4, and what happened
+
+| Issue | Action |
+|---|---|
+| OTP bypass code `742918` in the backend | Removed |
+| "Google OAuth" endpoint that trusts the browser's email | Removed |
+| Frontend fake login when the backend is down; demo users named after real hospitals | Removed with the old login page |
+| Hard-coded dashboard metrics and compliance badges | Removed with the old dashboard; the new overview shows only node data |
+| Role by substring in token (legacy endpoints) | Unchanged; the clinical endpoints use database sessions with explicit roles |
+| `RealADNIDataset` and `/api/explainability/diagnose` fabricate MRI volumes | Unchanged (research track); not reachable from the clinical interface |
+| Windows path default in `prepare_adni_dataset.py` | Unchanged (research track) |

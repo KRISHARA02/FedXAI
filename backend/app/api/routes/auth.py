@@ -1,4 +1,4 @@
-"""Authentication API Routes supporting real Email OTP verification and Google OAuth login."""
+"""Authentication routes: password sign-in for the clinical node, and the legacy email OTP flow."""
 
 import email.mime.multipart
 import email.mime.text
@@ -56,13 +56,6 @@ class SendOTPRequest(BaseModel):
 class VerifyOTPRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=255, description="User email to verify")
     otp: str = Field(..., min_length=6, max_length=6, description="6-digit verification code")
-
-
-class GoogleOAuthRequest(BaseModel):
-    credential: Optional[str] = Field(None, description="Google OAuth ID token / credential")
-    email: str = Field(..., min_length=3, max_length=255, description="Verified Google Account Email")
-    name: str = Field(..., description="User display name")
-    picture: Optional[str] = Field(None, description="Google profile picture URL")
 
 
 class AuthResponse(BaseModel):
@@ -227,26 +220,4 @@ def verify_email_otp(request: VerifyOTPRequest):
         organization="ADNI Clinical Research Consortium",
         picture=None,
         auth_method="email_otp",
-    )
-
-
-@router.post("/google-oauth", response_model=AuthResponse, summary="Authenticate via Google OAuth 2.0")
-def google_oauth_login(request: GoogleOAuthRequest):
-    """Verify Google OAuth identity and issue session Bearer token."""
-    email_clean = request.email.lower().strip()
-    role = Role.ADMIN if "admin" in email_clean else Role.RESEARCHER
-    token = f"fedxai_google_{int(time.time())}_{random.randint(1000, 9999)}"
-
-    sec_logger.info(f"[AUTH] Google OAuth login for {email_clean} (Role: {role})")
-
-    return AuthResponse(
-        token=token,
-        user_id=f"google_{email_clean.split('@')[0]}",
-        name=request.name,
-        email=email_clean,
-        role=role,
-        title="Neurologist & Principal Investigator" if role == Role.RESEARCHER else "System Administrator",
-        organization="Google Health Research / ADNI Partner",
-        picture=request.picture,
-        auth_method="google_oauth",
     )

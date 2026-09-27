@@ -1,239 +1,223 @@
-# FedXAI: Privacy-Preserving Multimodal Deep Learning & Explainable AI for Alzheimer's Disease Diagnosis
-## Comprehensive Academic Project Report & Discussion Guide
+# FedXAI: Project Report
 
-**Student / Presenter Guide for Project Advisor & Faculty Review**  
-*Date:* September 2026  
-*Project Repository:* `FedXAI`  
+**A privacy-preserving federated explainable AI platform for early detection of Alzheimer's disease**
 
----
+Team FedXAI: Sahil Kumar (lead), Sneha Gupta, Rishabh Dwivedi, Pranjal Shukla.
+Guide: Mr. Vivek Agarwal. Dept. of CSE (Data Science), AKGEC Ghaziabad, batch 2023-2027.
+Status as of 27 September 2026. Requirements: FEDXAI-PRD-v2.2.
 
-## 1. Executive Summary
+All data used in this report is synthetic. No figure here is a clinical finding.
 
-**FedXAI** is an end-to-end, privacy-preserving, and explainable artificial intelligence (XAI) framework developed to address one of the most critical challenges in modern healthcare machine learning: **diagnosing Alzheimer's Disease (AD) and its prodromal stages (Mild Cognitive Impairment - MCI) using multimodal clinical and neuroimaging data without compromising patient privacy or violating strict data governance regulations (HIPAA and GDPR).**
+## 1. Abstract
 
-### The Core Problem
-1. **Siloed Medical Data:** Patient neuroimaging (3D structural MRI) and electronic health records (cognitive test batteries, genetics) are distributed across independent hospitals and clinical memory centers. Due to privacy laws, these sites cannot pool raw patient records into a single central repository.
-2. **The "Black-Box" Barrier:** Standard deep learning models provide predictions without visual or clinical justifications. Clinicians cannot trust or verify automated predictions without clear explanations of *why* an algorithm flagged an individual as having Alzheimer's.
-3. **Modality Imbalance:** Clinical scores (e.g., MMSE, CDR-SB) are fast and cheap but lack structural resolution, whereas 3D MRI scans capture brain atrophy (e.g., hippocampal volume loss, ventricular enlargement) but are computationally complex. Combining both modalities yields significantly higher diagnostic accuracy than using either alone.
+Predicting which patients with mild cognitive impairment (MCI) will progress to Alzheimer's
+disease needs data from many memory clinics, but patient records cannot be pooled. FedXAI trains
+one model across hospitals by exchanging only model updates, and explains every estimate with
+SHAP. The prototype has a clinician interface for assessments, a site-administrator interface
+for federated training and model release, and the privacy controls the PRD requires: an egress
+allow-list, DP-SGD with a reported privacy budget, a release gate and a tamper-evident audit log.
+On a synthetic three-hospital cohort, the federated model reaches a consortium PR-AUC of
+0.69-0.70 under differential privacy (epsilon at most 4.2) and 0.72 without it. The smallest
+hospital gains 5 to 11 PR-AUC points over training on its own data.
 
-### Our Solution
-FedXAI integrates:
-- **Multimodal Deep Learning:** Fusing 3D volumetric MRI convolutional encoders with tabular clinical neural networks.
-- **Distributed Federated Learning (FL):** Training collaborative global models across decentralized hospital nodes using **FedAvg** and high-performance **gRPC** transport — raw patient data never leaves the hospital perimeter.
-- **Formal Differential Privacy (DP):** Implementing L2-norm update clipping, Gaussian perturbation noise, and Rényi Differential Privacy (RDP) accounting to guarantee mathematical defense against gradient inversion and membership inference attacks.
-- **Dual Explainable AI (XAI):** Volumetric **3D Grad-CAM** for spatial neuroanatomical heatmaps (identifying hippocampal and temporal lobe atrophy) combined with **SHAP** (Shapley Additive Explanations) for clinical biomarker feature importance rankings.
-- **Production-Grade Fullstack Deployment:** High-throughput FastAPI backend with strict Role-Based Access Control (RBAC), security audit logging, and an intuitive React/TypeScript dashboard.
+## 2. Problem
 
----
+* Dementia is usually diagnosed two to four years after the first symptoms. The useful question
+  is asked at the MCI stage: will this patient progress within 24 months?
+* No single clinic sees enough progression cases, and each clinic's scanner and population differ.
+* Pooling records across institutions is barred by the DPDP Act 2023.
+* A risk estimate without its reasons cannot be checked by the clinician.
 
-## 2. System Architecture & Technical Methodology
+## 3. Objectives and scope
 
-```
-                           ┌────────────────────────────────────────┐
-                           │        Central Coordinator /           │
-                           │       Aggregator (FedAvg)              │
-                           │  - gRPC Server                         │
-                           │  - RDP Privacy Accountant              │
-                           │  - Malicious Update Validation         │
-                           └──────────────────┬─────────────────────┘
-                                              │
-                    gRPC (Model Weights Only / Zero Raw Patient Data)
-                     ┌────────────────────────┴────────────────────────┐
-                     ▼                                                 ▼
-        ┌───────────────────────────┐                     ┌───────────────────────────┐
-        │  Client Node 1 (Hospital) │                     │  Client Node 2 (Hospital) │
-        │  - Local 3D MRI Dataset   │                     │  - Local 3D MRI Dataset   │
-        │  - Clinical CSV Records   │                     │  - Clinical CSV Records   │
-        │  - PyTorch Local Trainer  │                     │  - PyTorch Local Trainer  │
-        │  - DP Clipping & Noise    │                     │  - DP Clipping & Noise    │
-        └───────────────────────────┘                     └───────────────────────────┘
-```
+| Goal | Target (PRD section 8) | Prototype |
+|---|---|---|
+| G1 earlier risk detection | Answer in under 5 s; recall >= 0.80 at specificity 0.70 | About 25 ms; recall about 0.73 on synthetic data |
+| G2 portable and legible | 100 % of results explained; exportable report; identical output across nodes | Enforced in code and tested |
+| G3 accuracy to rely on | PR-AUC >= 0.70; smallest site gains >= 5 points | 0.69-0.72 depending on DP; smallest site +5 to +11 points with DP |
 
-### A. Multimodal Neural Network Design
+In scope for version 1: structured measurements only (demographics, cognitive tests, APOE, CSF
+and plasma biomarkers, MRI-derived volumes). Out of scope: raw image modelling, other diseases,
+and patient-facing risk estimates.
 
-The framework employs an intermediate (late) feature fusion topology:
+## 4. Data
 
-1. **3D Structural MRI Encoder (`MRIEncoder`):**
-   - **Input:** 3D MRI volume $\mathbf{X}_{\text{MRI}} \in \mathbb{R}^{1 \times D \times H \times W}$ (e.g., $1 \times 64 \times 64 \times 64$ or $1 \times 128 \times 128 \times 128$).
-   - **Architecture:** 4-stage 3D Convolutional hierarchy with channel dimensions `[16, 32, 64, 128]`.
-   - **Components:** Each block consists of `Conv3d(kernel=3, padding=1)` $\rightarrow$ `BatchNorm3d` $\rightarrow$ `LeakyReLU(negative_slope=0.1)` $\rightarrow$ `MaxPool3d(kernel=2)`.
-   - **Representation:** Adaptive 3D Average Pooling collapses spatial dimensions to a 128-dimensional embedding vector $\mathbf{z}_{\text{MRI}} \in \mathbb{R}^{128}$.
+The development cohort is generated by `ml/data/cohort.py` and imitates the problems of real
+multi-site data:
 
-2. **Clinical & Cognitive Tabular Encoder (`ClinicalEncoder`):**
-   - **Input:** 7 key clinical/cognitive features $\mathbf{x}_{\text{clin}} \in \mathbb{R}^7$:
-     * `MMSE` (Mini-Mental State Examination, cognitive score 0–30)
-     * `CDR-SB` (Clinical Dementia Rating Sum of Boxes, staging score 0–18)
-     * `ADAS-Cog13` (Alzheimer's Disease Assessment Scale–Cognitive, 0–85)
-     * `FAQ` (Functional Activities Questionnaire, disability score 0–30)
-     * `Age` (Continuous demographic variable)
-     * `Gender` (Binary indicator)
-     * `APOE4` (Apolipoprotein E $\varepsilon4$ risk allele count: 0, 1, or 2)
-   - **Architecture:** 2-stage Multi-Layer Perceptron (MLP): `Linear(7, 64)` $\rightarrow$ `BatchNorm1d` $\rightarrow$ `LeakyReLU` $\rightarrow$ `Dropout(0.2)` $\rightarrow$ `Linear(64, 32)` $\rightarrow$ `BatchNorm1d` $\rightarrow$ `LeakyReLU`.
-   - **Representation:** Generates a 32-dimensional clinical embedding $\mathbf{z}_{\text{clin}} \in \mathbb{R}^{32}$.
+| Site | Subjects | MCI with 24-month label | Scanner bias on volumes | Mean education | CSF missing |
+|---|---|---|---|---|---|
+| Hospital A - Memory Clinic | 900 | 439 | none | 15 years | 45 % |
+| Hospital B - Neurology Dept. | 600 | 309 | hippocampus -10 %, ventricles +12 % | 13.5 years | 60 % |
+| Hospital C - District Hospital | 300 | 140 | hippocampus +7 %, entorhinal -7 % | 10.5 years | 75 % |
 
-3. **Multimodal Fusion & Classification Head (`MultimodalFusionModel`):**
-   - **Concatenation:** Fused vector $\mathbf{z}_{\text{fused}} = [\mathbf{z}_{\text{MRI}} \,\|\, \mathbf{z}_{\text{clin}}] \in \mathbb{R}^{160}$.
-   - **Fusion MLP:** Two dense stages with non-linear activations: $\mathbb{R}^{160} \rightarrow \mathbb{R}^{64} \rightarrow \mathbb{R}^{32}$.
-   - **Prediction Layer:** `Linear(32, 3)` producing raw logits for 3 clinical classes:
-     * **CN:** Cognitively Normal (Healthy Control)
-     * **MCI:** Mild Cognitive Impairment (Prodromal Stage)
-     * **AD:** Alzheimer's Disease (Dementia)
-   - **Softmax Output:** $\hat{\mathbf{y}} = \text{Softmax}(\mathbf{z}_{\text{out}})$.
+Each subject has a latent disease severity and amyloid status. About one in three MCI subjects
+converts, and conversion is more likely with amyloid, APOE e4 and age. Cognitive scores improve
+with education (cognitive reserve). Measurements are rounded to clinical precision. Twenty
+parameters are recorded: age, sex, education, MMSE, MoCA, ADAS-Cog 13, CDR-SB, FAQ, RAVLT
+immediate and forgetting, APOE e4 count, CSF Abeta42, p-tau181 and total tau, plasma p-tau217,
+hippocampal, entorhinal, ventricular and whole-brain volumes, and intracranial volume.
 
----
+## 5. Method
 
-### B. Distributed Federated Learning & gRPC Transport
+### 5.1 Preprocessing (FR-07, FR-08)
 
-Rather than transmitting medical records to a central server, training happens locally at each hospital site:
+1. **ICV adjustment:** volume x 1,500,000 / ICV.
+2. **Site harmonisation:** for each volume, a consortium regression on age and sex is fitted
+   from the sites' summed X^T X and X^T y. Each site's residual mean and spread are then removed
+   and the pooled spread restored. This is ComBat's location/scale model without the
+   empirical-Bayes shrinkage.
+3. **Standardisation** with consortium means and standard deviations, also from sums.
+4. **Missing values** are set to the consortium mean and flagged with an indicator input. An
+   assessment is refused if a required value is missing or more than half the inputs are.
 
-1. **FedAvg (Federated Averaging) Aggregation:**
-   $$\mathbf{W}_{t+1} = \sum_{k \in \mathcal{S}_t} \frac{n_k}{N_t} \mathbf{W}_t^{(k)}$$
-   Where $n_k$ is the number of local patient samples at hospital $k$, $N_t = \sum_{k} n_k$, and $\mathbf{W}_t^{(k)}$ is the local model state after $E$ local epochs.
-2. **Heterogeneous Data Partitioning (IID vs. Non-IID):**
-   - Simulates real-world conditions where memory clinics see different patient demographic distributions using Dirichlet label skew ($\alpha = 0.5$).
-3. **High-Performance gRPC Communication:**
-   - Communication defined via Protocol Buffers (`federated.proto`).
-   - Binary serialization of PyTorch state tensors using byte streams and MD5/SHA checksum integrity.
-   - Built-in support for mutual TLS (mTLS) encrypted channels.
+The fitted parameters are stored inside every model artefact. On cognitively normal controls,
+harmonisation reduces the between-site spread of mean hippocampal volume by more than half
+(tested).
 
----
+### 5.2 Model
 
-### C. Privacy-Preserving Engine (Differential Privacy)
+A multilayer perceptron with 38 inputs (19 standardised values and 19 missing flags), one
+hidden layer of 32 ReLU units and dropout 0.1. A larger network did no better, and under DP-SGD
+its extra parameters increase the noise. The loss is class-weighted cross-entropy. The
+progression model is trained on MCI subjects with a known 24-month outcome. The staging model
+(CN/MCI/AD) exists to check the pipeline.
 
-To eliminate the risk of model inversion attacks (where an adversary reconstructs brain scans from shared weights):
+### 5.3 Federated training
 
-1. **L2-Norm Update Clipping:**
-   Local parameter updates $\Delta \mathbf{W}_k = \mathbf{W}_k - \mathbf{W}_{\text{global}}$ are bounded by threshold $C$:
-   $$\Delta \tilde{\mathbf{W}}_k = \Delta \mathbf{W}_k \cdot \min\left(1, \frac{C}{\|\Delta \mathbf{W}_k\|_2}\right)$$
-2. **Gaussian Noise Perturbation:**
-   Calibrated noise is injected prior to weight aggregation:
-   $$\mathbf{W}_k^{\text{DP}} = \mathbf{W}_{\text{global}} + \Delta \tilde{\mathbf{W}}_k + \mathcal{N}\left(0, \sigma^2 C^2 \mathbf{I}\right)$$
-   Where $\sigma$ is the noise multiplier.
-3. **Rényi Differential Privacy (RDP) Accountant:**
-   Computes the cumulative privacy budget $(\epsilon, \delta)$ across rounds using subsampled Gaussian accounting:
-   $$\epsilon \approx \frac{T q^2}{\sigma^2} + \sqrt{\frac{2 T q^2 \ln(1/\delta)}{\sigma^2}}$$
-   Providing mathematical guarantees that individual patient data cannot be extracted.
+Each round the server sends the global weights. Each site runs local SGD (learning rate 0.1,
+batch 16, one local epoch) and returns the weight change, its sample count and aggregate
+metrics. The server applies the sample-weighted average of the changes.
 
----
+* **SCAFFOLD** (default): the local gradient is corrected by `c - c_i`. The site control variate
+  is updated as `c_i+ = c_i - c + (w - y_i) / (K * lr)`, the server's as `c <- c + mean(delta c_i)`.
+* **FedProx:** adds `mu (y - w)` to the local gradient (mu = 0.01).
+* **FedAvg:** plain averaging.
 
-### D. Dual-Modality Explainable AI (XAI)
+With zero control variates SCAFFOLD's first round equals FedAvg exactly, and a test checks this.
 
-1. **3D Grad-CAM (Volumetric Neuroimaging Attribution):**
-   - Hooks into the final 3D convolutional layer (`features[-1].conv`).
-   - Computes the gradient of score $y^c$ with respect to 3D activation maps $A^k$:
-     $$\alpha_k^c = \frac{1}{Z} \sum_{d} \sum_{h} \sum_{w} \frac{\partial y^c}{\partial A_{d,h,w}^k}$$
-     $$L_{\text{Grad-CAM}}^c = \text{ReLU}\left(\sum_k \alpha_k^c A^k\right)$$
-   - Resamples activations back to original MRI voxel space and generates synchronized **Axial**, **Coronal**, and **Sagittal** slice heatmaps overlaid on anatomical scans.
-   - Highlights medically validated regions: hippocampal atrophy, cortical thinning, and ventricular enlargement.
+### 5.4 Differential privacy (FR-18)
 
-2. **Tabular SHAP / Perturbation Explainer (Clinical Biomarkers):**
-   - Measures the marginal contribution of cognitive assessments (`CDR-SB`, `MMSE`, `ADAS-Cog13`) and genetic factors (`APOE4`).
-   - Visualizes positive and negative feature attribution bars, revealing which tests pushed the prediction toward Alzheimer's vs. Normal.
+During local training each patient's gradient is clipped to norm 1.0. The clipped gradients are
+summed, Gaussian noise with standard deviation 1.8 is added, and the sum is divided by the batch
+size. Epsilon for each site is computed from the Renyi-DP bound of the sampled Gaussian mechanism
+over integer orders 2-128, at delta = 1e-5. The bound assumes Poisson sampling, while training
+uses shuffled batches. With the defaults, epsilon is 2.2 (Hospital A), 2.8 (B) and 4.2 (C). The
+smallest site spends the most budget because its sampling rate is highest.
 
----
+### 5.5 Egress guard (FR-17)
 
-### E. Security Hardening & Fullstack Production Framework
+Every payload a site sends is checked against an allow-list before it is handed over: known
+keys only; arrays exactly the shape of the model; finite numbers; metric names from a fixed list;
+harmonisation sums of fixed shape; no strings except the site identifier. Anything else raises an
+error, is counted as blocked and is written to the audit log. A test puts canary identifiers into
+all three cohorts, runs a federation and searches the recorded traffic. None is found.
 
-1. **Role-Based Access Control (RBAC):**
-   - Four distinct user roles: `ADMIN`, `RESEARCHER`, `CLIENT`, and `ANONYMOUS`.
-   - High-privilege endpoints (triggering federated rounds, starting training, downloading checkpoints) strictly require `ADMIN` or `RESEARCHER` authorization.
-2. **Defensive Web API Architecture:**
-   - Sliding-window rate limiter per IP address to prevent brute-force or DoS attacks.
-   - Request payload size caps (`MAX_REQUEST_SIZE_BYTES = 50MB`) to protect against memory exhaustion.
-   - Pydantic v2 schemas validating that epochs $>0$, batch sizes are positive, and preventing `NaN` or `Infinity` float exploits.
-   - Canonical path resolver (`safe_path`) preventing directory traversal attacks (`../../etc/passwd`).
-3. **Automated Audit Logging & De-identification:**
-   - Security audit logger automatically redacts patient identifiers (`SUBJ_\d+`), authorization tokens, and private keys from system logs.
-4. **Interactive React/TypeScript Dashboard:**
-   - 8 comprehensive tabs: **Dashboard**, **Diagnosis**, **Explainability**, **Federated Learning**, **Centralized Training**, **Datasets**, **Models**, and **Experiments**.
+### 5.6 Release gate and registry (FR-03, FR-25)
 
----
+A finished run produces a JSON artefact: weights, preprocessing parameters, decision threshold
+and SHAP reference. Its SHA-256 and an HMAC signature are stored in the registry index. The
+version is *released* only if no site's held-out score falls more than 0.02 below the active
+version's and every site's epsilon is at most 5; otherwise it is *rejected*. A site
+administrator must activate a released version before it is used, and can roll back to any
+earlier released version. A modified or wrongly signed artefact is refused on loading.
 
-## 3. What Has Been Implemented & Accomplished (Deliverables Checklist)
+### 5.7 Explanation (FR-09, FR-10)
 
-| Layer | Component | Status | Key Features Implemented |
-| :--- | :--- | :---: | :--- |
-| **Deep Learning** | `MRIEncoder` (3D CNN) | ✅ Complete | 4-stage 3D Conv blocks, AdaptiveAvgPool3d, 128d output |
-| **Deep Learning** | `ClinicalEncoder` (MLP) | ✅ Complete | 7-feature tabular encoder, BatchNorm, LeakyReLU, 32d output |
-| **Deep Learning** | `MultimodalFusionModel` | ✅ Complete | 160d feature concatenation, 2-stage MLP, 3-class softmax |
-| **Data Engine** | ADNI Pipeline & Splitter | ✅ Complete | Real NIfTI reader + CSV parser; Mock ADNI generator for testing |
-| **Federated Learning** | FedAvg Aggregator | ✅ Complete | Parameter-weighted global aggregation across client updates |
-| **Federated Learning** | gRPC Network Transport | ✅ Complete | Protobuf RPC protocol, client node, server coordinator, mTLS |
-| **Federated Learning** | Partitioning Engine | ✅ Complete | Dirichlet non-IID and uniform IID multi-hospital simulation |
-| **Privacy** | Differential Privacy Engine| ✅ Complete | L2 update clipping, Gaussian perturbation, RDP accountant |
-| **Privacy & Sec** | Anomaly Validation | ✅ Complete | Malicious/divergent client weight detection and sanitization |
-| **Explainable AI** | 3D Grad-CAM Generator | ✅ Complete | Multi-planar (Axial, Coronal, Sagittal) heatmaps from 3D convs |
-| **Explainable AI** | Clinical SHAP Explainer | ✅ Complete | Feature attribution vectors for clinical & cognitive metrics |
-| **Backend API** | FastAPI REST Framework | ✅ Complete | Modular routes for training, FL, XAI, health, diagnosis, RBAC |
-| **Security** | Security Hardening Suite | ✅ Complete | Sliding rate-limiting, traversal protection, audit log redaction |
-| **Frontend UI** | React / Vite Dashboard | ✅ Complete | Interactive diagnostic console, slice viewer, FL monitor |
-| **Testing** | Automated Pytest Suite | ✅ Complete | 31 test modules covering models, FL, gRPC, DP, XAI, security |
+Each of the 19 clinical features is a Shapley player. Removing a feature means giving it the
+reference (consortium-average) inputs. Shapley values are estimated from 128 sampled orderings
+in antithetic pairs with a fixed seed, so identical input gives an identical explanation. The
+values always sum to the difference between the patient's probability and the average patient's.
+The plain-language summary names the measurements that moved the estimate in the direction it
+went, then those that pulled the other way. If the explanation cannot be computed or does not add
+up, no result is shown or stored.
 
----
+The **decision threshold** is the sample-weighted mean of the thresholds that give specificity
+0.70 at each site. **Confidence** is the distance of the probability from the threshold, scaled
+to 0-1.
 
-## 4. Key Results & Experimental Highlights
+## 6. System design
 
-1. **Multimodal Superiority:**
-   - Models combining both 3D MRI and clinical scores consistently achieve higher diagnostic accuracy and lower cross-entropy loss than unimodal baselines (MRI-only or Tabular-only), confirming that cognitive scores and anatomical brain scans provide complementary diagnostic signals.
-2. **Federated Convergence:**
-   - Under both IID and Non-IID Dirichlet distributions, the gRPC-based federated simulation converges smoothly over rounds, achieving performance within $2\text{--}3\%$ of centralized training without any centralized data pooling.
-3. **Differential Privacy Trade-off Analysis:**
-   - By tuning the clipping threshold $C=1.0$ and noise multiplier $\sigma \in [0.5, 1.1]$, the system maintains strong diagnostic classification while establishing a bounded privacy budget ($\epsilon < 4.0, \delta = 10^{-5}$).
-4. **Clinical Plausibility of Explainability:**
-   - 3D Grad-CAM heatmaps generated for AD patients prominently highlight the medial temporal lobe and hippocampal ventricles, matching known pathological neurodegeneration patterns in Alzheimer's literature.
-   - SHAP attribution ranks `CDR-SB`, `MMSE`, and `ADAS-Cog13` as top drivers of risk, aligning with clinical neurological diagnostic criteria.
+* **Backend:** FastAPI, one SQLite database per node (users, sessions, patients, visits,
+  assessments, audit log), background thread for training runs.
+* **Frontend:** React 18 + TypeScript. Eight screens: sign-in, overview, patients, assessment
+  (two panes), federated training, sites, model versions, reports and audit log.
+* **Roles:** clinician (patients, assessments, feedback, reports) and site administrator
+  (training, activation, audit log).
+* **Audit log:** each row stores the previous row's hash, and a verification endpoint recomputes
+  the chain.
 
----
+## 7. Results (synthetic cohort)
 
-## 5. Potential Future Work & Research Extensions
+Progression task, 10 rounds, 5 seeds (the seed also changes the train/test split), mean +/- std
+of held-out PR-AUC. The bracket gives the gain over the same site training alone, in points.
 
-To discuss future research directions with your teacher:
-1. **Advanced Federated Aggregation:** Implement **FedProx** (with proximal regularization) or **SCAFFOLD** to further mitigate extreme client drift in non-IID settings.
-2. **Transformer-Based Cross-Attention Fusion:** Replace simple feature concatenation with bidirectional cross-modal attention mechanisms between MRI spatial tokens and clinical embeddings.
-3. **Self-Supervised Pretraining (3D Masked Autoencoding):** Pretrain the 3D MRI encoder on unlabelled brain volumes using 3D MAE before fine-tuning on Alzheimer's cohorts.
-4. **Multi-Cohort Generalization:** Validate the model on additional external datasets such as OASIS, AIBL, and MIRIAD.
+With DP-SGD (noise 1.8, epsilon at most 4.2):
 
----
+| | Consortium | Hospital A | Hospital B | Hospital C |
+|---|---|---|---|---|
+| FedAvg | 0.698 +/- 0.057 | 0.695 (-0.8) | 0.710 (+1.6) | 0.684 (+11.2) |
+| FedProx | 0.698 +/- 0.057 | 0.695 (-0.8) | 0.709 (+1.5) | 0.683 (+11.1) |
+| SCAFFOLD | 0.691 +/- 0.053 | 0.708 (+0.5) | 0.699 (+0.5) | 0.622 (+5.0) |
 
-## 6. How to Present this Project to Your Teacher (Step-by-Step Walkthrough)
+Without DP:
 
-When sitting down with your advisor or teacher, use this 5-minute presentation structure:
+| | Consortium | Hospital A | Hospital B | Hospital C |
+|---|---|---|---|---|
+| FedAvg | 0.720 +/- 0.038 | 0.713 (+0.8) | 0.775 (+3.6) | 0.620 (+3.1) |
+| FedProx | 0.721 +/- 0.038 | 0.714 (+0.9) | 0.776 (+3.8) | 0.620 (+3.1) |
+| SCAFFOLD | 0.716 +/- 0.034 | 0.703 (-0.2) | 0.773 (+3.4) | 0.632 (+4.2) |
 
-### Step 1: The Hook & Research Motivation (1 minute)
-> *"Sir/Ma'am, our project is called **FedXAI**. We are solving a critical bottleneck in AI-driven Alzheimer's diagnosis: how can hospitals collaborate to train high-accuracy multimodal deep learning models across 3D brain MRIs and clinical records without violating patient data privacy laws like HIPAA and GDPR?"*
+Reading:
 
-### Step 2: The Core Technical Contributions (2 minutes)
-> *"To solve this, we implemented three core pillars:
-> 1. **Multimodal Fusion:** We built a custom 3D CNN for volumetric MRI neuroimaging and a neural network for tabular cognitive test scores (MMSE, CDR-SB, APOE4), fusing them into a 160-dimensional joint representation.
-> 2. **Federated Learning with Differential Privacy:** We built a distributed gRPC client-server network implementing FedAvg. Hospitals only transmit mathematical weight updates. We apply L2 gradient clipping and Gaussian noise, tracking privacy using Rényi Differential Privacy so patient data can never be reconstructed.
-> 3. **Explainable AI:** Clinicians need to know why a diagnosis was made. We implemented 3D Grad-CAM to visualize brain atrophy in 3D slices (axial, coronal, sagittal) and SHAP to rank clinical feature importance."*
+* The three aggregation methods are within one standard deviation of each other. After
+  harmonisation there is little client drift left to correct, which is the PRD's own finding
+  (section 5.7). We keep SCAFFOLD as the default because the PRD chose it, but on this data it
+  gives no measurable gain.
+* DP-SGD costs about 2-3 PR-AUC points at epsilon <= 4.2.
+* The smallest site benefits most from federation.
+* In the default run, recall on converters by education band was 72 %, 75 % and 80 %, a gap of
+  7.8 points (target <= 10). With about 20 converters per band this estimate is noisy.
+* The PRD targets PR-AUC >= 0.70 and recall >= 0.80 at specificity 0.70. The first is met
+  without DP and narrowly missed with DP. The second is not met (about 0.73). Neither result says
+  anything about real patients.
 
-### Step 3: Engineering Rigor & Live Demonstration (1.5 minutes)
-> *"Beyond the machine learning theory, we built this as a production-grade system:
-> - A FastAPI backend with Role-Based Access Control, rate limiting, and security audit logging that redacts patient identifiers.
-> - An interactive React dashboard where a doctor can input patient scores, view 3D MRI heatmaps, simulate federated training rounds, and inspect model convergence.
-> - A complete test suite of over 30 test modules verifying correctness, privacy bounds, and resilience."*
+## 8. Testing
 
-### Step 4: Questions to Discuss with Your Advisor (30 seconds)
-> *"For our next phase, I would love your guidance on two research questions:
-> 1. Should we benchmark Transformer-based cross-attention against our current concatenation fusion?
-> 2. What privacy budget threshold ($\epsilon$) would you recommend we target for clinical publication benchmarks?"*
+* 108 automated tests pass (`python -m pytest tests`): 37 for the structured pipeline and the
+  clinical API, and 71 from the earlier research track.
+* The frontend typechecks and builds.
+* A browser walk-through (`scripts/ui_smoke_test.py`) covers: train both tasks, activate, assess
+  a patient, review, export the report, preview a what-if, check that clinicians cannot start
+  training, and verify the audit chain.
 
----
+## 9. Limitations
 
-## 7. Common Questions Your Teacher Might Ask & How to Answer
+* Synthetic data only. ADNI access is pending.
+* All hospitals run in one process, so the trust boundary is enforced in code, not by a network.
+  There is no Flower, TLS, encryption at rest or secure aggregation.
+* Threshold and recall-at-specificity are chosen on the reported test split, which is optimistic.
+  Probabilities are not calibrated.
+* Harmonisation has no empirical-Bayes step. A site the model has never seen is not harmonised.
+* Local accounts without multi-factor login.
+* The patient application and health assistant (PRD phases 8 and 11) are not started.
+* The earlier 3D-MRI endpoints are still exposed by the API, though the interface does not use
+  them.
 
-**Q1: Why not just train on tabular clinical data? Why add 3D MRI?**
-- *Answer:* Clinical tests like MMSE and CDR-SB measure current symptoms, which can fluctuate due to fatigue or education bias. 3D MRI reveals underlying structural pathology (hippocampal shrinkage, ventricular enlargement) before symptoms appear. Combining both enables early detection of Mild Cognitive Impairment (MCI) before irreversible progression to Alzheimer's.
+## 10. Future work
 
-**Q2: How does Federated Learning protect privacy if models can still leak data?**
-- *Answer:* Federated Learning alone does not guarantee total privacy because gradients can be subject to reconstruction attacks. That is precisely why we added **Differential Privacy (DP)**: we clip update norms ($L_2$) and inject calibrated Gaussian noise, backed by an RDP privacy accountant. This mathematically bounds the information leakage ($\epsilon, \delta$).
+Real-cohort evaluation; separate site processes with Flower and PostgreSQL; FedNova step
+normalisation (sites take 22, 16 and 7 steps per epoch); an epsilon sweep and membership-inference
+test; the patient application; the health assistant; Keycloak with MFA; scheduled rounds with a
+partner hospital after ethics approval.
 
-**Q3: How does your 3D Grad-CAM differ from standard 2D Grad-CAM?**
-- *Answer:* Standard Grad-CAM works on 2D images ($H \times W$). Brain MRIs are 3D volumetric scans ($D \times H \times W$). Our implementation computes gradients across 3D convolutional activation maps, producing a 3D volumetric heatmap that we slice dynamically into Axial (top-down), Coronal (front-to-back), and Sagittal (side-view) planes.
+## 11. References
 
-**Q4: How did you prevent data leakage during dataset partitioning?**
-- *Answer:* We enforce strict subject-level splitting (`SubjectSplitter`). In longitudinal studies like ADNI, multiple scans exist for the same patient over time. Splitting purely by scan would leak patient identity between training and testing sets. We split strictly by unique Patient ID (`PTID`).
-
----
-*Report generated for FedXAI Research & Engineering Review.*
+1. McMahan et al., *Communication-Efficient Learning of Deep Networks from Decentralized Data*, AISTATS 2017 (FedAvg).
+2. Li et al., *Federated Optimization in Heterogeneous Networks*, MLSys 2020 (FedProx).
+3. Karimireddy et al., *SCAFFOLD: Stochastic Controlled Averaging for Federated Learning*, ICML 2020.
+4. Abadi et al., *Deep Learning with Differential Privacy*, CCS 2016 (DP-SGD).
+5. Mironov, Talwar and Zhang, *Renyi Differential Privacy of the Sampled Gaussian Mechanism*, 2019.
+6. Lundberg and Lee, *A Unified Approach to Interpreting Model Predictions*, NeurIPS 2017 (SHAP).
+7. Johnson, Li and Rabinovic, *Adjusting batch effects in microarray expression data using empirical Bayes methods*, Biostatistics 2007 (ComBat).
+8. Alzheimer's Disease Neuroimaging Initiative (ADNI), adni.loni.usc.edu.
