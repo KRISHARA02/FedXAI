@@ -62,12 +62,19 @@ class Settings(BaseModel):
         "CORS_ORIGINS",
         ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
     )
-    CORS_ALLOW_METHODS: List[str] = ["GET", "POST", "OPTIONS", "DELETE"]
+    CORS_ALLOW_METHODS: List[str] = ["GET", "POST", "PUT", "OPTIONS", "DELETE"]
     CORS_ALLOW_HEADERS: List[str] = ["Authorization", "Content-Type", "Accept"]
 
     # Protection & Limits
     RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "100"))
     MAX_REQUEST_SIZE_BYTES: int = int(os.getenv("MAX_REQUEST_SIZE_BYTES", str(10 * 1024 * 1024)))  # 10MB
+
+    # Clinical node settings (PRD workflow)
+    DATA_DIR: str = os.getenv("FEDXAI_DATA_DIR", "data")
+    NODE_SITE_ID: str = os.getenv("FEDXAI_NODE_SITE_ID", "hospital_a")
+    SESSION_HOURS: int = int(os.getenv("FEDXAI_SESSION_HOURS", "8"))
+    # Password given to the seeded demo accounts on first start (development only).
+    DEMO_PASSWORD: str = os.getenv("FEDXAI_DEMO_PASSWORD", "fedxai-demo")
 
     # SMTP Email Settings
     SMTP_HOST: str = os.getenv("SMTP_HOST", "")

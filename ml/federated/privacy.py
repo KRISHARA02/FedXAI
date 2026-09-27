@@ -126,3 +126,31 @@ def compute_privacy_budget(
         "noise_multiplier": noise_multiplier,
         "accounting_method": "RÉNYI DP / Subsampled Gaussian Accountant",
     }
+
+
+def dp_sgd_epsilon(sample_rate: float, noise_multiplier: float, steps: int, delta: float = 1e-5) -> float:
+    """Epsilon spent by DP-SGD, from the Renyi-DP bound of the sampled Gaussian mechanism.
+
+    Uses the integer-order closed form (Mironov, Talwar and Zhang, 2019):
+        A_a = sum_k C(a, k) (1-q)^(a-k) q^k exp((k^2 - k) / (2 sigma^2))
+        RDP(a) = log(A_a) / (a - 1),  eps = min_a [steps * RDP(a) + log(1/delta) / (a - 1)]
+    The bound assumes Poisson sampling; local training uses shuffled fixed-size
+    batches, which is the usual approximation.
+    """
+    from math import comb, exp, log
+
+    if noise_multiplier <= 0 or steps <= 0:
+        return float("inf")
+    q = min(max(sample_rate, 0.0), 1.0)
+    best = float("inf")
+    for order in range(2, 129):
+        terms = [
+            log(comb(order, k)) + (order - k) * log(max(1 - q, 1e-300)) + k * log(max(q, 1e-300))
+            + (k * k - k) / (2 * noise_multiplier ** 2)
+            for k in range(order + 1)
+        ]
+        top = max(terms)
+        log_a = top + log(sum(exp(t - top) for t in terms))
+        rdp = log_a / (order - 1)
+        best = min(best, steps * rdp + log(1 / delta) / (order - 1))
+    return float(best)

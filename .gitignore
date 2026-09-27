@@ -59,3 +59,9 @@ experiments/*
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Clinical node runtime data (generated on first start)
+data/fedxai_node.db
+data/sites/
+data/registry/
+data/runs/

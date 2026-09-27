@@ -1,0 +1,433 @@
+"""Federated training for the structured-feature model (FR-01, FR-02, FR-17, FR-18, FR-24, FR-25).
+
+One training run:
+
+    1. Harmonisation   each site sends sums -> server fits the frozen preprocessing
+    2. Rounds          server sends global model (+ SCAFFOLD control variate c)
+                       each site trains locally, sends delta_w (+ delta_c), n, metrics
+                       server aggregates -> next global model
+                       each site evaluates the new model on its held-out split
+    3. Release gate    no site's held-out score may drop beyond a tolerance compared
+                       with the active version, and every site's epsilon must be <= 5
+    4. Registry        the model is stored as a signed artefact (released or rejected)
+
+Everything a site sends goes through SiteNode.send(), which applies the egress
+guard and keeps a JSON copy of the payload in `outbox` so tests can inspect
+exactly what crossed the boundary.
+
+All sites run in this one process: this is a simulation of separate hospitals,
+not a network deployment. Sites never read each other's records, and the server
+code only ever sees the payloads.
+"""
+
+import copy
+import json
+from dataclasses import asdict, dataclass, field
+from typing import Callable, Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as F
+from sklearn.model_selection import train_test_split
+
+from ml.data.cohort import DIAGNOSES, SITES
+from ml.data.preprocessing import (
+    FeaturePreprocessor,
+    moment_sums,
+    pooled_moments,
+    regression_sums,
+    residual_sums,
+    site_location_scale,
+    solve_regression,
+)
+from ml.evaluation.clinical_metrics import EDUCATION_BANDS, group_recall_counts, progression_metrics, staging_metrics
+from ml.federated.egress import EgressViolation, check_payload
+from ml.federated.privacy import dp_sgd_epsilon
+from ml.models.tabular_mlp import TabularMLP
+
+ALGORITHMS = ("fedavg", "fedprox", "scaffold")
+HEADLINE_METRIC = {"progression": "pr_auc", "staging": "balanced_accuracy"}
+
+
+@dataclass
+class FederationConfig:
+    task: str = "progression"
+    algorithm: str = "scaffold"
+    rounds: int = 10
+    local_epochs: int = 1
+    batch_size: int = 16
+    learning_rate: float = 0.1
+    fedprox_mu: float = 0.01
+    dp_enabled: bool = True
+    noise_multiplier: float = 1.8
+    clip_norm: float = 1.0
+    delta: float = 1e-5
+    site_ids: List[str] = field(default_factory=lambda: [s.site_id for s in SITES])
+    seed: int = 42
+    gate_tolerance: float = 0.02
+    max_epsilon: float = 5.0
+
+    def validate(self) -> None:
+        if self.task not in HEADLINE_METRIC:
+            raise ValueError(f"Unknown task '{self.task}'")
+        if self.algorithm not in ALGORITHMS:
+            raise ValueError(f"Unknown algorithm '{self.algorithm}'. Choose one of {', '.join(ALGORITHMS)}")
+        if len(set(self.site_ids)) < 2:
+            raise ValueError("Federated training needs at least two sites")
+        if not 1 <= self.rounds <= 100 or not 1 <= self.local_epochs <= 10:
+            raise ValueError("Rounds must be 1-100 and local epochs 1-10")
+        if not 0 < self.learning_rate <= 1 or self.batch_size < 2:
+            raise ValueError("Learning rate must be in (0, 1] and batch size at least 2")
+        if self.dp_enabled and self.noise_multiplier <= 0:
+            raise ValueError("DP-SGD needs a positive noise multiplier")
+
+
+@dataclass
+class FederationOutcome:
+    report: dict  # JSON-serialisable run report
+    model: TabularMLP
+    nodes: List["SiteNode"]
+
+
+def _task_rows(records: pd.DataFrame, task: str) -> pd.DataFrame:
+    if task == "progression":
+        rows = records[(records["diagnosis"] == "MCI") & records["converted_24m"].notna()].copy()
+        rows["label"] = rows["converted_24m"].astype(int)
+    else:
+        rows = records.copy()
+        rows["label"] = rows["diagnosis"].map(DIAGNOSES.index)
+    return rows.reset_index(drop=True)
+
+
+def _weights_as_arrays(model: torch.nn.Module) -> Dict[str, np.ndarray]:
+    return {k: v.detach().cpu().numpy().copy() for k, v in model.named_parameters()}
+
+
+class SiteNode:
+    """One hospital. Its records stay in this object; only checked payloads leave it."""
+
+    def __init__(self, site_id: str, records: pd.DataFrame, task: str, seed: int = 42, test_fraction: float = 0.2) -> None:
+        self.site_id = site_id
+        self.records = records
+        self.task = task
+        rows = _task_rows(records, task)
+        self.train_df, self.test_df = train_test_split(
+            rows, test_size=test_fraction, stratify=rows["label"], random_state=seed
+        )
+        self.control: Optional[Dict[str, torch.Tensor]] = None  # SCAFFOLD c_i, never sent
+        self.outbox: List[str] = []
+        self.blocked = 0
+        self.local_steps = 0
+
+    # --- boundary ------------------------------------------------------------------------
+    def send(self, payload: dict, weight_shapes=None) -> dict:
+        try:
+            check_payload(payload, weight_shapes)
+        except EgressViolation:
+            self.blocked += 1
+            raise
+        self.outbox.append(json.dumps(payload, default=lambda a: np.asarray(a).tolist()))
+        return payload
+
+    def harmonisation_sums(self, stage: str, beta=None, preprocessor=None) -> dict:
+        if stage == "regression":
+            sums = regression_sums(self.records)
+        elif stage == "residual":
+            sums = residual_sums(self.records, beta)
+        else:
+            sums = moment_sums(self.records, preprocessor, self.site_id)
+        return self.send({"kind": "harmonisation_sums", "site_id": self.site_id, "stage": stage, "sums": sums})
+
+    # --- local work ----------------------------------------------------------------------
+    def prepare(self, preprocessor: FeaturePreprocessor) -> None:
+        self.preprocessor = preprocessor
+        x_train, _ = preprocessor.transform(self.train_df, self.site_id)
+        self.x_train = torch.from_numpy(x_train)
+        self.y_train = torch.tensor(self.train_df["label"].to_numpy(), dtype=torch.long)
+        num_classes = 2 if self.task == "progression" else 3
+        counts = torch.bincount(self.y_train, minlength=num_classes).float().clamp(min=1)
+        # Class-weighted loss so the minority class (pMCI) is not ignored (risk R-03).
+        self.class_weights = counts.sum() / (num_classes * counts)
+
+    def _test_scores(self, model: TabularMLP, preprocessor: FeaturePreprocessor) -> np.ndarray:
+        x_test, _ = preprocessor.transform(self.test_df, self.site_id)
+        return model.predict_proba(torch.from_numpy(x_test)).numpy()
+
+    def evaluate(self, model: TabularMLP, round_num: int, preprocessor=None, threshold: Optional[float] = None) -> dict:
+        probs = self._test_scores(model, preprocessor or self.preprocessor)
+        y = self.test_df["label"].to_numpy()
+        payload = {"kind": "evaluation", "site_id": self.site_id, "round": round_num}
+        if self.task == "progression":
+            payload["metrics"] = progression_metrics(y, probs[:, 1])
+            if threshold is not None:
+                payload["group_counts"] = group_recall_counts(
+                    y, (probs[:, 1] >= threshold).astype(int),
+                    self.test_df["education_years"].to_numpy(float), self.test_df["sex"].to_numpy(float),
+                )
+        else:
+            payload["metrics"] = staging_metrics(y, probs)
+        return self.send(payload)
+
+    def train_round(self, global_model: TabularMLP, server_control, cfg: FederationConfig, round_num: int, seed: int) -> dict:
+        model = copy.deepcopy(global_model)
+        model.train()
+        params = dict(model.named_parameters())
+        start = {k: p.detach().clone() for k, p in params.items()}
+        if cfg.algorithm == "scaffold" and self.control is None:
+            self.control = {k: torch.zeros_like(p) for k, p in start.items()}
+
+        generator = torch.Generator().manual_seed(seed)
+        n = len(self.x_train)
+        steps, loss_total = 0, 0.0
+        for _ in range(cfg.local_epochs):
+            order = torch.randperm(n, generator=generator)
+            for i in range(0, n, cfg.batch_size):
+                batch = order[i:i + cfg.batch_size]
+                if len(batch) < 2:
+                    continue
+                grads, loss = self._gradients(model, batch, cfg, generator)
+                with torch.no_grad():
+                    for name, p in params.items():
+                        g = grads[name]
+                        if cfg.algorithm == "scaffold":
+                            g = g - self.control[name] + server_control[name]
+                        if cfg.algorithm == "fedprox":
+                            g = g + cfg.fedprox_mu * (p - start[name])
+                        p -= cfg.learning_rate * g
+                steps += 1
+                loss_total += loss
+        self.local_steps += steps
+
+        delta_w = {k: (params[k].detach() - start[k]).numpy() for k in params}
+        delta_c = None
+        if cfg.algorithm == "scaffold" and steps:
+            # SCAFFOLD option II: c_i+ = c_i - c + (x - y_i) / (K * lr)
+            new_control = {
+                k: self.control[k] - server_control[k] + (start[k] - params[k].detach()) / (steps * cfg.learning_rate)
+                for k in params
+            }
+            delta_c = {k: (new_control[k] - self.control[k]).numpy() for k in params}
+            self.control = new_control
+
+        payload = {
+            "kind": "model_update",
+            "site_id": self.site_id,
+            "round": round_num,
+            "num_samples": n,
+            "delta_weights": delta_w,
+            "delta_control": delta_c,
+            "metrics": {"train_loss": loss_total / max(steps, 1), "local_steps": float(steps)},
+        }
+        shapes = {k: tuple(p.shape) for k, p in params.items()}
+        return self.send(payload, weight_shapes=shapes)
+
+    def _gradients(self, model: TabularMLP, batch: torch.Tensor, cfg: FederationConfig, generator: torch.Generator):
+        x, y = self.x_train[batch], self.y_train[batch]
+        params = [p for _, p in model.named_parameters()]
+        names = [k for k, _ in model.named_parameters()]
+        per_sample_loss = F.cross_entropy(model(x), y, reduction="none") * self.class_weights[y]
+        if not cfg.dp_enabled:
+            grads = torch.autograd.grad(per_sample_loss.mean(), params)
+            return dict(zip(names, grads)), per_sample_loss.mean().item()
+
+        # DP-SGD: clip each patient's gradient to clip_norm, sum, add Gaussian noise.
+        summed = [torch.zeros_like(p) for p in params]
+        for i in range(len(batch)):
+            sample_grads = torch.autograd.grad(per_sample_loss[i], params, retain_graph=i < len(batch) - 1)
+            norm = torch.sqrt(sum((g ** 2).sum() for g in sample_grads))
+            scale = min(1.0, cfg.clip_norm / (float(norm) + 1e-12))
+            for acc, g in zip(summed, sample_grads):
+                acc += g * scale
+        noisy = [
+            (acc + torch.randn(acc.shape, generator=generator) * cfg.noise_multiplier * cfg.clip_norm) / len(batch)
+            for acc in summed
+        ]
+        return dict(zip(names, noisy)), per_sample_loss.mean().item()
+
+    def epsilon(self, cfg: FederationConfig) -> float:
+        if not cfg.dp_enabled:
+            return float("inf")
+        return dp_sgd_epsilon(cfg.batch_size / len(self.x_train), cfg.noise_multiplier, self.local_steps, cfg.delta)
+
+
+# --- server side --------------------------------------------------------------------------
+
+def fit_preprocessor(nodes: List[SiteNode]) -> FeaturePreprocessor:
+    """Three rounds of sums: covariate regression, site location/scale, feature moments."""
+    reg = {n.site_id: n.harmonisation_sums("regression")["sums"] for n in nodes}
+    beta = solve_regression(reg)
+    res = {n.site_id: n.harmonisation_sums("residual", beta=beta)["sums"] for n in nodes}
+    site_params, pooled_std = site_location_scale(res)
+    preprocessor = FeaturePreprocessor(beta, site_params, pooled_std)
+    moments = {n.site_id: n.harmonisation_sums("moments", preprocessor=preprocessor)["sums"] for n in nodes}
+    preprocessor.means, preprocessor.stds = pooled_moments(moments)
+    return preprocessor
+
+
+def aggregate(global_model: TabularMLP, updates: List[dict], server_control, algorithm: str, num_sites: int) -> None:
+    """w <- w + sum_k (n_k/n) delta_w_k ; for SCAFFOLD also c <- c + (1/K) sum_k delta_c_k."""
+    total = sum(u["num_samples"] for u in updates)
+    with torch.no_grad():
+        for name, p in global_model.named_parameters():
+            p += sum(torch.from_numpy(np.asarray(u["delta_weights"][name])) * (u["num_samples"] / total) for u in updates)
+            if algorithm == "scaffold":
+                server_control[name] += sum(torch.from_numpy(np.asarray(u["delta_control"][name])) for u in updates) / num_sites
+
+
+def _weighted(evals: List[dict], metric: str) -> Optional[float]:
+    pairs = [(e["metrics"][metric], e["metrics"]["n"]) for e in evals if metric in e["metrics"]]
+    total = sum(n for _, n in pairs)
+    return float(sum(v * n for v, n in pairs) / total) if total else None
+
+
+def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, record=True):
+    torch.manual_seed(cfg.seed)
+    num_classes = 2 if cfg.task == "progression" else 3
+    model = TabularMLP(preprocessor.num_inputs, num_classes)
+    server_control = {k: torch.zeros_like(p) for k, p in model.named_parameters()}
+    history = []
+    for node in nodes:
+        node.control, node.local_steps = None, 0
+    for r in range(1, cfg.rounds + 1):
+        if should_stop and should_stop():
+            break
+        updates = [node.train_round(model, server_control, cfg, r, seed=cfg.seed * 1000 + r * 10 + i) for i, node in enumerate(nodes)]
+        aggregate(model, updates, server_control, cfg.algorithm, len(nodes))
+        if not record:
+            continue
+        evals = [node.evaluate(model, r) for node in nodes]
+        info = {
+            "round": r,
+            "sites": [
+                {
+                    "site_id": u["site_id"],
+                    "num_samples": u["num_samples"],
+                    "train_loss": round(u["metrics"]["train_loss"], 4),
+                    **{k: round(v, 4) for k, v in e["metrics"].items()},
+                }
+                for u, e in zip(updates, evals)
+            ],
+            "consortium": {HEADLINE_METRIC[cfg.task]: _weighted(evals, HEADLINE_METRIC[cfg.task])},
+        }
+        if cfg.task == "progression":
+            info["consortium"]["recall_at_spec70"] = _weighted(evals, "recall_at_spec70")
+        history.append(info)
+        if on_round:
+            on_round(info)
+    return model, history
+
+
+def _fairness(evals: List[dict]) -> dict:
+    totals: Dict[str, Dict[str, float]] = {}
+    for e in evals:
+        for group, counts in e.get("group_counts", {}).items():
+            t = totals.setdefault(group, {"tp": 0.0, "positives": 0.0})
+            t["tp"] += counts["tp"]
+            t["positives"] += counts["positives"]
+    recall = {g: (c["tp"] / c["positives"] if c["positives"] else None) for g, c in totals.items()}
+    education = [recall[f"education {label}"] for label, _, _ in EDUCATION_BANDS
+                 if recall.get(f"education {label}") is not None and totals[f"education {label}"]["positives"] >= 5]
+    return {
+        "recall_by_group": recall,
+        "positives_by_group": {g: c["positives"] for g, c in totals.items()},
+        "education_recall_gap": (max(education) - min(education)) if len(education) >= 2 else None,
+    }
+
+
+def run_federation(
+    cfg: FederationConfig,
+    site_records: Dict[str, pd.DataFrame],
+    registry=None,
+    on_round: Optional[Callable[[dict], None]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
+    compare_local_only: bool = True,
+) -> "FederationOutcome":
+    """Run one federated training and, if a registry is given, register the result."""
+    cfg.validate()
+    nodes = [SiteNode(site_id, site_records[site_id], cfg.task, seed=cfg.seed) for site_id in cfg.site_ids]
+    preprocessor = fit_preprocessor(nodes)
+    for node in nodes:
+        node.prepare(preprocessor)
+
+    model, history = _train_rounds(nodes, cfg, preprocessor, on_round, should_stop)
+    if should_stop and should_stop():
+        return FederationOutcome(report={"status": "cancelled", "rounds": history}, model=model, nodes=nodes)
+    metric = HEADLINE_METRIC[cfg.task]
+
+    final_evals = [node.evaluate(model, cfg.rounds) for node in nodes]
+    threshold = 0.5
+    fairness = None
+    if cfg.task == "progression":
+        threshold = _weighted(final_evals, "threshold_at_spec70") or 0.5
+        fairness = _fairness([node.evaluate(model, cfg.rounds, threshold=threshold) for node in nodes])
+
+    epsilons = {node.site_id: node.epsilon(cfg) for node in nodes}
+    worst_epsilon = max(epsilons.values())
+    sites = {
+        node.site_id: {"num_train": len(node.train_df), "num_test": len(node.test_df), **e["metrics"],
+                        "epsilon": round(epsilons[node.site_id], 3) if cfg.dp_enabled else None}
+        for node, e in zip(nodes, final_evals)
+    }
+
+    if compare_local_only:
+        # PRD demonstration 1: does each site do better federated than training alone?
+        for node in nodes:
+            solo_cfg = copy.copy(cfg)
+            solo_cfg.algorithm = "fedavg"
+            solo_model, _ = _train_rounds([node], solo_cfg, preprocessor, record=False)
+            probs = node._test_scores(solo_model, preprocessor)
+            y = node.test_df["label"].to_numpy()
+            solo = progression_metrics(y, probs[:, 1]) if cfg.task == "progression" else staging_metrics(y, probs)
+            sites[node.site_id][f"local_only_{metric}"] = solo.get(metric)
+
+    gate = release_gate(cfg, nodes, sites, registry, worst_epsilon)
+    result = {
+        "status": "completed",
+        "config": asdict(cfg),
+        "rounds": history,
+        "sites": sites,
+        "consortium": {metric: _weighted(final_evals, metric), "recall_at_spec70": _weighted(final_evals, "recall_at_spec70")},
+        "decision_threshold": threshold,
+        "fairness": fairness,
+        "gate": gate,
+        "egress": {n.site_id: {"payloads_sent": len(n.outbox), "blocked": n.blocked} for n in nodes},
+    }
+    if registry is not None:
+        entry = registry.register(
+            task=cfg.task,
+            model=model,
+            preprocessor=preprocessor,
+            decision_threshold=threshold,
+            metrics={"consortium": result["consortium"], "sites": sites, "fairness": fairness},
+            training={k: v for k, v in asdict(cfg).items() if k not in ("gate_tolerance", "max_epsilon")},
+            gate=gate,
+        )
+        result["model_version"] = entry["version_id"]
+        result["model_status"] = entry["status"]
+    return FederationOutcome(report=result, model=model, nodes=nodes)
+
+
+def release_gate(cfg: FederationConfig, nodes: List[SiteNode], sites: dict, registry, worst_epsilon: float) -> dict:
+    """FR-25: release only if no site gets worse than the active version and epsilon <= limit."""
+    metric = HEADLINE_METRIC[cfg.task]
+    checks = []
+    active = registry.load_active(cfg.task) if registry is not None else None
+    if active is None:
+        checks.append({"check": "no site worse than active version", "passed": True, "detail": "no active version to compare against"})
+    else:
+        for node in nodes:
+            old = node.evaluate(active.model, 0, preprocessor=active.preprocessor)["metrics"].get(metric)
+            new = sites[node.site_id].get(metric)
+            ok = old is None or (new is not None and new >= old - cfg.gate_tolerance)
+            checks.append({
+                "check": f"{node.site_id} {metric} vs {active.version_id}",
+                "passed": bool(ok),
+                "detail": f"{new:.3f} vs {old:.3f} (tolerance {cfg.gate_tolerance})" if new is not None and old is not None else "not measurable",
+            })
+    checks.append({
+        "check": f"privacy budget epsilon <= {cfg.max_epsilon}",
+        "passed": bool(worst_epsilon <= cfg.max_epsilon),
+        "detail": "DP-SGD disabled (epsilon unbounded)" if not cfg.dp_enabled else f"largest site epsilon {worst_epsilon:.2f} at delta {cfg.delta}",
+    })
+    return {"passed": all(c["passed"] for c in checks), "checks": checks, "compared_with": active.version_id if active else None}
