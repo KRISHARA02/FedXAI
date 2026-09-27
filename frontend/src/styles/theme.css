@@ -1,335 +1,159 @@
-/* FedXAI Clinical Design System & Authentic Research Workstation Theme */
-/* Engineered to eliminate AI-generator tropes (neon glow, generic glassmorphism) */
-/* and replace them with a human-designed, clinical-grade medical UI. */
+/* FedXAI clinical node - shared styles */
 
 :root {
-  /* Color Palette - Clinical Dark Slate & Precision Neutrals */
   --bg-app: #0b0f17;
   --bg-surface: #111722;
-  --bg-surface-raised: #161e2e;
-  --bg-surface-hover: #1b263b;
-  --bg-surface-subtle: #0e1420;
-  
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-default: #1e293b;
-  --border-strong: #2c3a52;
-  --border-focus: #3b82f6;
+  --bg-raised: #161e2e;
+  --bg-hover: #1b263b;
+  --bg-well: #0e1420;
 
-  /* Text & Contrast */
-  --text-primary: #f8fafc;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border: #1e293b;
+  --border-strong: #2c3a52;
+
+  --text: #f1f5f9;
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
-  --text-faint: #475569;
 
-  /* Clinical Semantics */
-  --medical-blue: #2563eb;
-  --medical-blue-hover: #1d4ed8;
-  --medical-blue-subtle: rgba(37, 99, 235, 0.12);
-  
-  --status-normal: #10b981;
-  --status-normal-subtle: rgba(16, 185, 129, 0.12);
-  --status-normal-border: rgba(16, 185, 129, 0.25);
-  
-  --status-warning: #f59e0b;
-  --status-warning-subtle: rgba(245, 158, 11, 0.12);
-  --status-warning-border: rgba(245, 158, 11, 0.25);
-  
-  --status-danger: #ef4444;
-  --status-danger-subtle: rgba(239, 68, 68, 0.12);
-  --status-danger-border: rgba(239, 68, 68, 0.25);
+  --blue: #2563eb;
+  --blue-hover: #1d4ed8;
+  --blue-subtle: rgba(37, 99, 235, 0.14);
+  --green: #10b981;
+  --green-subtle: rgba(16, 185, 129, 0.12);
+  --amber: #f59e0b;
+  --amber-subtle: rgba(245, 158, 11, 0.12);
+  --red: #ef4444;
+  --red-subtle: rgba(239, 68, 68, 0.12);
 
-  --status-info: #0ea5e9;
-  --status-info-subtle: rgba(14, 165, 233, 0.12);
+  /* SHAP bars: raises the estimate / lowers the estimate */
+  --raises: #f87171;
+  --lowers: #60a5fa;
 
-  /* Elevation Shadows (Crisp, soft, non-neon) */
-  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
-  --shadow-sm: 0 2px 4px 0 rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 4px 8px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -2px rgba(0, 0, 0, 0.2);
-  --shadow-lg: 0 10px 20px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -4px rgba(0, 0, 0, 0.3);
-
-  /* Radius */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
-
-  /* Fonts */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Consolas", "Liberation Mono", Menlo, Courier, monospace;
+  --radius: 6px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
 }
 
-/* Base resets & typography */
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
 body {
   margin: 0;
-  padding: 0;
-  background-color: var(--bg-app);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  line-height: 1.5;
-}
-
-/* Monospace numerals for clinical data */
-.tabular-numbers {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Subtle scrollbars for medical dashboards */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
   background: var(--bg-app);
-}
-::-webkit-scrollbar-thumb {
-  background: var(--border-default);
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Authentic Human Component Styles */
+h1, h2, h3, h4 { margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 1.35rem; }
+h2 { font-size: 1.05rem; }
+h3 { font-size: 0.92rem; }
+p { margin: 0; }
+a { color: #60a5fa; }
+code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
-/* 1. Clinical Workstation Card */
-.clinical-card {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-.clinical-card:hover {
-  border-color: var(--border-default);
-}
+/* Layout */
+.page { max-width: 1320px; margin: 0 auto; padding: 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; }
+.page-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }
+.page-header p { color: var(--text-secondary); margin-top: 0.2rem; }
+.row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1.25rem; }
+.grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+.stack { display: flex; flex-direction: column; gap: 0.75rem; }
+.muted { color: var(--text-muted); }
+.secondary { color: var(--text-secondary); }
+.small { font-size: 0.8rem; }
+.right { text-align: right; }
 
-/* 2. PACS / DICOM Viewer Frame */
-.pacs-viewport {
-  background: #000000;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  position: relative;
-  overflow: hidden;
+/* Header */
+.topbar { background: #0d121c; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10; }
+.topbar-inner { max-width: 1320px; margin: 0 auto; padding: 0.6rem 1.5rem; display: flex; align-items: center; gap: 1.5rem; }
+.brand { font-weight: 700; font-size: 1rem; display: flex; align-items: center; gap: 0.5rem; }
+.brand small { font-weight: 400; color: var(--text-muted); font-size: 0.78rem; }
+.nav { display: flex; gap: 0.25rem; flex: 1; flex-wrap: wrap; }
+.nav button {
+  background: none; border: 1px solid transparent; color: var(--text-secondary); padding: 0.4rem 0.75rem;
+  border-radius: var(--radius); cursor: pointer; font-size: 0.84rem; display: flex; align-items: center; gap: 0.4rem;
 }
-.pacs-overlay-text {
-  position: absolute;
-  color: #38bdf8;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  pointer-events: none;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  line-height: 1.3;
-}
-.pacs-corner-tl { top: 8px; left: 10px; }
-.pacs-corner-tr { top: 8px; right: 10px; text-align: right; }
-.pacs-corner-bl { bottom: 8px; left: 10px; }
-.pacs-corner-br { bottom: 8px; right: 10px; text-align: right; }
+.nav button:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.nav button.active { color: #fff; background: var(--bg-raised); border-color: var(--border); }
+.user-box { display: flex; align-items: center; gap: 0.75rem; font-size: 0.82rem; color: var(--text-secondary); }
 
-/* 3. Professional Buttons */
+/* Surfaces */
+.card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 1.1rem 1.25rem; }
+.card-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; gap: 0.5rem; }
+.well { background: var(--bg-well); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem 0.9rem; }
+.stat-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.stat-value { font-size: 1.35rem; font-weight: 600; margin-top: 0.2rem; }
+
+/* Notices */
+.notice { border-radius: var(--radius); padding: 0.65rem 0.85rem; font-size: 0.84rem; border: 1px solid; }
+.notice-info { background: var(--blue-subtle); border-color: rgba(59, 130, 246, 0.3); color: #bfdbfe; }
+.notice-warn { background: var(--amber-subtle); border-color: rgba(245, 158, 11, 0.3); color: #fde68a; }
+.notice-error { background: var(--red-subtle); border-color: rgba(239, 68, 68, 0.3); color: #fecaca; }
+.notice-ok { background: var(--green-subtle); border-color: rgba(16, 185, 129, 0.3); color: #a7f3d0; }
+
+/* Buttons */
 .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  font-family: var(--font-sans);
-  font-size: 0.85rem;
-  font-weight: 500;
-  padding: 0.55rem 1rem;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-  border: 1px solid transparent;
-  user-select: none;
-  white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 0.4rem; font: inherit; font-size: 0.84rem; font-weight: 500;
+  padding: 0.45rem 0.9rem; border-radius: var(--radius); cursor: pointer; border: 1px solid var(--border);
+  background: var(--bg-raised); color: var(--text); white-space: nowrap;
 }
-.btn:active {
-  transform: translateY(1px);
-}
+.btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: var(--blue); border-color: var(--blue-hover); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--blue-hover); }
+.btn-danger { color: #fca5a5; }
+.btn-small { padding: 0.25rem 0.6rem; font-size: 0.78rem; }
+.btn.selected { border-color: var(--blue); background: var(--blue-subtle); }
 
-.btn-primary {
-  background-color: var(--medical-blue);
-  color: #ffffff;
-  border-color: #1d4ed8;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+/* Forms */
+label.field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; color: var(--text-secondary); }
+.input, select.input {
+  background: var(--bg-well); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius);
+  padding: 0.45rem 0.6rem; font: inherit; font-size: 0.86rem; width: 100%;
 }
-.btn-primary:hover {
-  background-color: var(--medical-blue-hover);
-  border-color: #1e40af;
-}
+.input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-subtle); }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.75rem; }
+.checkbox { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; cursor: pointer; }
 
-.btn-secondary {
-  background-color: var(--bg-surface-raised);
-  color: var(--text-primary);
-  border-color: var(--border-default);
-}
-.btn-secondary:hover {
-  background-color: var(--bg-surface-hover);
-  border-color: var(--border-strong);
-}
+/* Tables */
+table.table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+.table th { text-align: left; color: var(--text-muted); font-weight: 500; font-size: 0.75rem; text-transform: uppercase;
+  letter-spacing: 0.03em; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); }
+.table td { padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+.table tr.clickable { cursor: pointer; }
+.table tr.clickable:hover td { background: var(--bg-raised); }
+.table td.num, .table th.num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
-.btn-ghost {
-  background: transparent;
-  color: var(--text-secondary);
-}
-.btn-ghost:hover {
-  background-color: var(--bg-surface-raised);
-  color: var(--text-primary);
-}
+/* Pills */
+.pill { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 4px; font-size: 0.74rem; font-weight: 500; border: 1px solid; }
+.pill-green { color: #34d399; background: var(--green-subtle); border-color: rgba(16, 185, 129, 0.3); }
+.pill-amber { color: #fbbf24; background: var(--amber-subtle); border-color: rgba(245, 158, 11, 0.3); }
+.pill-red { color: #f87171; background: var(--red-subtle); border-color: rgba(239, 68, 68, 0.3); }
+.pill-blue { color: #93c5fd; background: var(--blue-subtle); border-color: rgba(59, 130, 246, 0.3); }
+.pill-grey { color: var(--text-secondary); background: var(--bg-raised); border-color: var(--border); }
 
-/* 4. Form inputs with medical precision */
-.clinical-input, .clinical-select {
-  background-color: var(--bg-surface-subtle);
-  border: 1px solid var(--border-default);
-  color: var(--text-primary);
-  border-radius: var(--radius-md);
-  padding: 0.5rem 0.75rem;
-  font-size: 0.88rem;
-  font-family: var(--font-sans);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  width: 100%;
-}
-.clinical-input:focus, .clinical-select:focus {
-  outline: none;
-  border-color: var(--medical-blue);
-  box-shadow: 0 0 0 3px var(--medical-blue-subtle);
-}
+/* Progress */
+.progress { height: 6px; background: var(--bg-well); border-radius: 3px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--blue); transition: width 0.3s; }
 
-/* 5. Authentic Status Chips */
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-.status-pill-normal {
-  background-color: var(--status-normal-subtle);
-  color: #34d399;
-  border: 1px solid var(--status-normal-border);
-}
-.status-pill-warning {
-  background-color: var(--status-warning-subtle);
-  color: #fbbf24;
-  border: 1px solid var(--status-warning-border);
-}
-.status-pill-danger {
-  background-color: var(--status-danger-subtle);
-  color: #f87171;
-  border: 1px solid var(--status-danger-border);
-}
+/* SHAP contribution bars */
+.shap-row { display: grid; grid-template-columns: 170px 1fr 60px; align-items: center; gap: 0.6rem; font-size: 0.82rem; padding: 0.2rem 0; }
+.shap-track { position: relative; height: 14px; }
+.shap-track::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; border-left: 1px solid var(--border-strong); }
+.shap-bar { position: absolute; top: 2px; height: 10px; border-radius: 2px; }
+.shap-bar.up { left: 50%; background: var(--raises); }
+.shap-bar.down { right: 50%; background: var(--lowers); }
 
-/* 6. Navigation Tabs */
-.nav-tab-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.85rem;
-  font-size: 0.82rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all 0.15s ease;
-  border: 1px solid transparent;
-  user-select: none;
-}
-.nav-tab-item:hover {
-  color: var(--text-primary);
-  background-color: rgba(255, 255, 255, 0.04);
-}
-.nav-tab-item.active {
-  color: #ffffff;
-  background-color: var(--bg-surface-raised);
-  border-color: var(--border-default);
-  box-shadow: var(--shadow-xs);
-}
+/* Assessment screen (FR-11): explanation left, patient right */
+.two-pane { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+@media (max-width: 960px) { .two-pane { grid-template-columns: 1fr; } }
+.value-list { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; font-size: 0.84rem; }
+.value-list .missing { color: var(--text-muted); font-style: italic; }
 
-/* 7. Universal Clinical Overrides to eradicate AI-generator tropes */
-
-/* Card surfaces */
-div[style*="background: rgb(30, 41, 59)"],
-div[style*="background: #1e293b"],
-div[style*="background:#1e293b"],
-div[style*="backgroundColor: rgb(30, 41, 59)"],
-div[style*="backgroundColor: #1e293b"],
-div[style*="backgroundColor: '#1e293b'"] {
-  background-color: var(--bg-surface) !important;
-  border-color: var(--border-subtle) !important;
-  border-radius: var(--radius-lg) !important;
-}
-
-/* Inner wells and deep container backgrounds */
-div[style*="background: rgb(15, 23, 42)"],
-div[style*="background: #0f172a"],
-div[style*="background:#0f172a"],
-div[style*="backgroundColor: rgb(15, 23, 42)"],
-div[style*="backgroundColor: #0f172a"],
-div[style*="backgroundColor: '#0f172a'"] {
-  background-color: var(--bg-surface-subtle) !important;
-  border-color: var(--border-default) !important;
-}
-
-/* Borders */
-div[style*="border: 1px solid rgb(51, 65, 85)"],
-div[style*="border: 1px solid #334155"],
-div[style*="border:1px solid #334155"],
-div[style*="border: '1px solid #334155'"],
-div[style*="border: 2px dashed #334155"],
-div[style*="borderColor: '#334155'"] {
-  border-color: var(--border-default) !important;
-}
-
-/* Buttons with glowing blue gradients */
-button[style*="linear-gradient(135deg, rgb(2, 132, 199)"],
-button[style*="linear-gradient(135deg, #0284c7"],
-button[style*="linear-gradient(135deg,#0284c7"] {
-  background: var(--medical-blue) !important;
-  border: 1px solid #1d4ed8 !important;
-  color: #ffffff !important;
-  box-shadow: var(--shadow-xs) !important;
-  border-radius: var(--radius-md) !important;
-}
-
-/* Neon text accents replaced with refined slate-blue */
-span[style*="color: rgb(56, 189, 248)"],
-span[style*="color: #38bdf8"],
-strong[style*="color: #38bdf8"],
-div[style*="color: #38bdf8"] {
-  color: #60a5fa !important;
-}
-
-/* Clean, crisp form inputs & selects */
-input[type="number"], input[type="text"], select {
-  background-color: var(--bg-surface-subtle) !important;
-  border: 1px solid var(--border-default) !important;
-  color: var(--text-primary) !important;
-  border-radius: var(--radius-md) !important;
-  padding: 0.5rem 0.75rem !important;
-  font-size: 0.84rem !important;
-}
-input[type="number"]:focus, input[type="text"]:focus, select:focus {
-  border-color: var(--medical-blue) !important;
-  outline: none !important;
-  box-shadow: 0 0 0 2px var(--medical-blue-subtle) !important;
-}
-
-/* Range sliders */
-input[type="range"] {
-  accent-color: var(--medical-blue) !important;
-}
-
-/* Clean typography */
-h1, h2, h3, h4 {
-  letter-spacing: -0.015em;
-}
-
+/* Login */
+.login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.login-card { width: 100%; max-width: 380px; }

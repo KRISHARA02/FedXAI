@@ -72,7 +72,7 @@ def validate_values(values: Dict[str, Optional[float]]) -> Dict[str, Optional[fl
         value = float(value)
         feature = FEATURE_BY_NAME[name]
         if not feature.low <= value <= feature.high:
-            raise ValueError(f"{feature.label} must be between {feature.low:g} and {feature.high:g} {feature.unit}")
+            raise ValueError(f"{feature.label} must be between {feature.low:g} and {feature.high:g} ({feature.unit})")
         clean[name] = value
     return clean
 

@@ -87,9 +87,15 @@ def rank_contributions(names: List[str], values: np.ndarray, record: Dict[str, f
 
 
 def plain_language_summary(headline: str, confidence: float, contributions: List[Dict], min_effect: float = 0.01) -> str:
-    """Summary in the style of PRD section 5.2. It restates the model's weighting, not a cause."""
-    up = [c for c in contributions if c["contribution"] >= min_effect]
-    down = [c for c in contributions if c["contribution"] <= -min_effect]
+    """Summary in the style of PRD section 5.2. It restates the model's weighting, not a cause.
+
+    The contributions add up to (this patient's estimate - the average patient's estimate), so the
+    summary leads with the measurements that moved the estimate in the direction it actually went.
+    """
+    net = sum(c["contribution"] for c in contributions)
+    raising = [c for c in contributions if c["contribution"] >= min_effect]
+    lowering = [c for c in contributions if c["contribution"] <= -min_effect]
+    drivers, counter = (raising, lowering) if net >= 0 else (lowering, raising)
 
     def describe(items):
         return " and ".join(
@@ -99,12 +105,14 @@ def plain_language_summary(headline: str, confidence: float, contributions: List
         )
 
     parts = [f"{headline}, confidence {confidence:.2f}."]
-    if up:
-        parts.append(f"Driven principally by {describe(up[:2])}.")
-        if len(up) > 2:
-            parts.append(f"{describe(up[2:4])} contribute further.")
-    if down:
-        parts.append(f"{describe(down[:2])} lower the estimate.")
-    if not up and not down:
+    if drivers:
+        direction = "higher" if net >= 0 else "lower"
+        parts.append(f"Compared with the average patient in the consortium, the estimate is {direction} mainly because of "
+                     f"{describe(drivers[:2])}.")
+        if len(drivers) > 2:
+            parts.append(f"{describe(drivers[2:4])} contribute further.")
+    if counter:
+        parts.append(f"{describe(counter[:2])} work in the other direction.")
+    if not drivers and not counter:
         parts.append("No single measurement moves the estimate by more than one point.")
     return " ".join(parts)

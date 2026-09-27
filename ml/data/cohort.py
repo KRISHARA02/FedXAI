@@ -176,8 +176,12 @@ def _measure(rng: np.random.RandomState, site: SiteProfile, latent: Dict[str, fl
     for name, value in values.items():
         feature = FEATURE_BY_NAME[name]
         values[name] = float(np.clip(value, feature.low, feature.high))
-    for name in ("mmse", "moca", "adas_cog13", "ravlt_immediate", "ravlt_forgetting", "education_years"):
+    # Round to the precision a clinic would report.
+    for name in ("mmse", "moca", "adas_cog13", "ravlt_immediate", "ravlt_forgetting", "education_years",
+                 "csf_abeta42", "csf_ptau181", "csf_ttau", "hippocampus", "entorhinal", "ventricles", "whole_brain", "icv"):
         values[name] = float(np.round(values[name]))
+    values["faq"] = float(np.round(values["faq"]))
+    values["plasma_ptau217"] = float(np.round(values["plasma_ptau217"], 2))
     values["cdr_sb"] = float(np.round(values["cdr_sb"] * 2) / 2)
 
     # Realistic missingness: CSF needs a lumbar puncture, plasma p-tau217 is new, etc.
