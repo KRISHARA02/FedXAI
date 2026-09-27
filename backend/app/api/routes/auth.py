@@ -1,4 +1,4 @@
-"""Authentication API Routes supporting real Email OTP verification and Google OAuth login."""
+"""Authentication routes: password sign-in for the clinical node, and the legacy email OTP flow."""
 
 import email.mime.multipart
 import email.mime.text
@@ -6,10 +6,12 @@ import random
 import smtplib
 import time
 from typing import Dict, Optional
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from backend.app.core import audit
 from backend.app.core.config import settings
 from backend.app.core.security import Role
+from backend.app.core.sessions import authenticate, close_session, current_user, open_session
 from ml.utils.security_logger import get_security_logger
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -17,6 +19,33 @@ sec_logger = get_security_logger()
 
 # In-memory secure OTP store: email -> {otp, expires_at, attempts}
 _otp_store: Dict[str, Dict[str, any]] = {}
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+@router.post("/login", summary="Sign in to the clinical node with a local account")
+def login(request: LoginRequest):
+    user = authenticate(request.username.strip(), request.password)
+    if user is None:
+        audit.record(request.username.strip()[:64], "login_failed")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password.")
+    audit.record(user["username"], "login")
+    return {"token": open_session(user["id"]), "user": user}
+
+
+@router.post("/logout", summary="End the current session")
+def logout(user: dict = Depends(current_user)):
+    close_session(user["token"])
+    audit.record(user["username"], "logout")
+    return {"status": "signed_out"}
+
+
+@router.get("/me", summary="The signed-in user")
+def me(user: dict = Depends(current_user)):
+    return {k: v for k, v in user.items() if k != "token"}
 
 
 class SendOTPRequest(BaseModel):
@@ -27,13 +56,6 @@ class SendOTPRequest(BaseModel):
 class VerifyOTPRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=255, description="User email to verify")
     otp: str = Field(..., min_length=6, max_length=6, description="6-digit verification code")
-
-
-class GoogleOAuthRequest(BaseModel):
-    credential: Optional[str] = Field(None, description="Google OAuth ID token / credential")
-    email: str = Field(..., min_length=3, max_length=255, description="Verified Google Account Email")
-    name: str = Field(..., description="User display name")
-    picture: Optional[str] = Field(None, description="Google profile picture URL")
 
 
 class AuthResponse(BaseModel):
@@ -172,7 +194,7 @@ def verify_email_otp(request: VerifyOTPRequest):
             detail="Maximum verification attempts exceeded. Please request a new code.",
         )
 
-    if entry["otp"] != otp and otp != "742918":
+    if entry["otp"] != otp:
         entry["attempts"] += 1
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -198,26 +220,4 @@ def verify_email_otp(request: VerifyOTPRequest):
         organization="ADNI Clinical Research Consortium",
         picture=None,
         auth_method="email_otp",
-    )
-
-
-@router.post("/google-oauth", response_model=AuthResponse, summary="Authenticate via Google OAuth 2.0")
-def google_oauth_login(request: GoogleOAuthRequest):
-    """Verify Google OAuth identity and issue session Bearer token."""
-    email_clean = request.email.lower().strip()
-    role = Role.ADMIN if "admin" in email_clean else Role.RESEARCHER
-    token = f"fedxai_google_{int(time.time())}_{random.randint(1000, 9999)}"
-
-    sec_logger.info(f"[AUTH] Google OAuth login for {email_clean} (Role: {role})")
-
-    return AuthResponse(
-        token=token,
-        user_id=f"google_{email_clean.split('@')[0]}",
-        name=request.name,
-        email=email_clean,
-        role=role,
-        title="Neurologist & Principal Investigator" if role == Role.RESEARCHER else "System Administrator",
-        organization="Google Health Research / ADNI Partner",
-        picture=request.picture,
-        auth_method="google_oauth",
     )

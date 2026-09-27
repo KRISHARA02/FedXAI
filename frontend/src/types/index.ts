@@ -1,245 +1,227 @@
-export interface HealthResponse {
-  status: string;
-  environment: string;
-  version: string;
+export type Role = 'CLINICIAN' | 'ADMIN';
+export type Stage = 'CN' | 'MCI' | 'AD';
+export type Feedback = 'agree' | 'uncertain' | 'disagree';
+export type Task = 'progression' | 'staging';
+
+export interface User {
+  id: number;
+  username: string;
+  full_name: string;
+  role: Role;
 }
 
-export interface ModelDetail {
-  id: string;
+export interface FeatureSpec {
   name: string;
-  type: 'mri' | 'clinical' | 'multimodal' | 'federated';
-  status: 'ready' | 'not_implemented' | 'training';
-  architecture: string;
-  feature_dim: number;
-  description: string;
+  label: string;
+  unit: string;
+  group: string;
+  low: number;
+  high: number;
+  required: boolean;
+  per_visit: boolean;
 }
 
-export interface ModelStatusResponse {
-  models: ModelDetail[];
+export type Values = Record<string, number | null>;
+
+export interface PatientSummary {
+  id: number;
+  patient_code: string;
+  sex: number;
+  birth_year: number;
+  education_years: number;
+  visit_count: number;
+  last_visit: string | null;
+  stage: Stage | null;
+  last_assessed: string | null;
 }
 
-export interface DatasetDetail {
-  id: string;
-  name: string;
-  is_mock: boolean;
-  num_subjects: number;
-  num_samples: number;
-  visits: string[];
-  mri_shape: number[];
-  clinical_features: string[];
-  num_classes: number;
-  class_names: string[];
+export interface Visit {
+  id: number;
+  patient_id: number;
+  visit_date: string;
+  clinical_stage: Stage;
+  values: Values;
+  created_by: string;
+  updated_at: string | null;
 }
 
-export interface DatasetStatusResponse {
-  datasets: DatasetDetail[];
-}
-
-export interface PhaseStatus {
-  phase: number;
-  name: string;
-  status: 'completed' | 'in_progress' | 'planned';
-}
-
-export interface ProjectStatusResponse {
-  project_name: string;
-  current_phase: string;
-  phases: PhaseStatus[];
-  active_components: Record<string, string>;
-}
-
-export interface TrainingStartRequest {
-  model: string;
-  epochs: number;
-  batch_size: number;
-  learning_rate: number;
-  optimizer?: string;
-  scheduler?: string;
-  seed?: number;
-}
-
-export interface TrainingStartResponse {
-  job_id: string;
-  status: string;
-  message: string;
-}
-
-export interface EpochMetrics {
-  epoch: number;
-  train_loss: number;
-  train_acc: number;
-  val_loss: number;
-  accuracy: number;
-  precision: number;
-  recall: number;
-  f1: number;
-  roc_auc: number;
-}
-
-export interface TrainingJobStatusResponse {
-  job_id: string;
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-  created_at: string;
-  started_at?: string;
-  completed_at?: string;
-  model: string;
-  configuration: Record<string, any>;
-  current_epoch: number;
-  total_epochs: number;
-  latest_metrics?: EpochMetrics;
-  best_metrics?: EpochMetrics;
-  checkpoint_path?: string;
-  experiment_dir?: string;
-  error_message?: string;
-}
-
-export interface CheckpointMetadata {
-  job_id: string;
-  model: string;
-  best_epoch: number;
-  best_f1: number;
-  best_roc_auc: number;
-  checkpoint_path: string;
-  file_size_bytes: number;
-}
-
-export interface FederatedStartRequest {
-  num_clients: number;
-  clients_per_round: number;
-  num_rounds: number;
-  local_epochs: number;
-  learning_rate: number;
-  algorithm: string;
-  partition_strategy: string;
-  model: string;
-  dp_enabled?: boolean;
-  dp_clip_norm?: number;
-  dp_noise_multiplier?: number;
-  dp_delta?: number;
-  fl_mode?: string;
-  grpc_port?: number;
-  seed?: number;
-}
-
-export interface FederatedStartResponse {
-  job_id: string;
-  status: string;
-  message: string;
-}
-
-export interface ClientRoundMetrics {
-  client_id: string;
-  client_name: string;
-  num_samples: number;
-  status: string;
-  metrics: Record<string, number>;
-  privacy_meta?: Record<string, any>;
-}
-
-export interface FederatedRoundMetrics {
-  round: number;
-  selected_clients: string[];
-  client_updates: ClientRoundMetrics[];
-  global_metrics: Record<string, number>;
-  privacy_accounting?: Record<string, any>;
-  checkpoint_path: string;
-}
-
-export interface FederatedJobStatusResponse {
-  job_id: string;
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-  created_at: string;
-  started_at?: string;
-  completed_at?: string;
-  current_round: number;
-  total_rounds: number;
-  configuration: Record<string, any>;
-  latest_round_metrics?: FederatedRoundMetrics;
-  best_global_f1: number;
-  privacy_accounting?: Record<string, any>;
-  experiment_dir?: string;
-  error_message?: string;
-}
-
-export interface ExplainabilityRequest {
-  checkpoint_path?: string;
-  sample_index: number;
-}
-
-export interface FeatureContribution {
+export interface Contribution {
   feature: string;
-  value: number;
-  importance: number;
-  direction: 'positive' | 'negative';
+  label: string;
+  value: number | null;
+  display_value: string;
+  unit: string;
+  contribution: number;
 }
 
-export interface ImagingExplanation {
-  method: string;
-  target_layer: string;
-  slice_images: {
-    axial: string;
-    sagittal: string;
-    coronal: string;
-  };
-}
-
-export interface ClinicalExplanation {
-  method: string;
-  features: FeatureContribution[];
-}
-
-export interface MultimodalExplanation {
-  method: string;
-  contributions: {
-    mri_percentage: number;
-    clinical_percentage: number;
-  };
-  explanation_note: string;
-}
-
-export interface PredictionDetail {
-  class_index: number;
-  class_name: string;
+export interface TaskResult {
+  task: Task;
+  task_title: string;
+  model_version: string;
+  model_sha256: string;
+  headline: string;
+  category: string;
+  risk: number | null;
+  decision_threshold: number | null;
   confidence: number;
   probabilities: Record<string, number>;
+  baseline: number;
+  contributions: Contribution[];
+  summary: string;
+  missing: string[];
 }
 
-export interface ModelDetailInfo {
-  checkpoint_path: string;
-  model_type: string;
-  federated_round: any;
-  xai_methods: Record<string, string>;
+export interface AssessmentResult {
+  results: Partial<Record<Task, TaskResult>>;
+  notes: string[];
+  latency_ms: number;
+  advisory: string;
+  what_if?: boolean;
 }
 
-export interface ExplainabilityResponse {
-  prediction: PredictionDetail;
-  model_info: ModelDetailInfo;
-  imaging_explanation: ImagingExplanation;
-  clinical_explanation: ClinicalExplanation;
-  multimodal_explanation: MultimodalExplanation;
+export interface Assessment {
+  id: number;
+  visit_id: number;
+  created_at: string;
+  created_by: string;
+  result: AssessmentResult;
+  feedback: Feedback | null;
+  feedback_note: string | null;
+  feedback_by: string | null;
+  feedback_at: string | null;
 }
 
-export interface PatientDiagnosisRequest {
-  checkpoint_path?: string;
-  age: number;
-  gender: string;
-  mmse: number;
-  cdr_sb: number;
-  adas_cog13: number;
-  faq: number;
-  apoe4: number;
-  mri_source?: string;
-  sample_index?: number;
+export interface Patient extends Omit<PatientSummary, 'visit_count' | 'last_visit' | 'stage' | 'last_assessed'> {
+  consent_ai: number;
+  consent_training: number;
+  visits: Visit[];
+  assessments: Assessment[];
 }
 
-export interface UserProfile {
-  id: string;
+export interface Site {
+  site_id: string;
   name: string;
-  email: string;
-  role: 'ADMIN' | 'RESEARCHER' | 'CLIENT' | 'ANONYMOUS';
-  title: string;
-  organization: string;
-  avatarUrl?: string;
-  token: string;
+  scanner: string;
+  is_this_node: boolean;
+  connection: string;
+  records: number;
+  mci_with_follow_up: number;
+  missing_value_rate: number;
+  dataset: string;
+  last_participation: { run_id: string; at: string } | null;
 }
 
+export interface RunConfig {
+  task: Task;
+  algorithm: 'scaffold' | 'fedavg' | 'fedprox';
+  site_ids: string[];
+  rounds: number;
+  local_epochs: number;
+  batch_size: number;
+  learning_rate: number;
+  dp_enabled: boolean;
+  noise_multiplier: number;
+  clip_norm: number;
+  seed?: number;
+}
+
+export interface SiteRoundMetrics {
+  site_id: string;
+  num_samples: number;
+  train_loss: number;
+  [metric: string]: number | string;
+}
+
+export interface RoundInfo {
+  round: number;
+  sites: SiteRoundMetrics[];
+  consortium: Record<string, number | null>;
+}
+
+export interface GateCheck {
+  check: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface Gate {
+  passed: boolean;
+  checks: GateCheck[];
+  compared_with: string | null;
+}
+
+export interface Run {
+  run_id: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  config: RunConfig & { delta: number; gate_tolerance: number; max_epsilon: number };
+  started_by: string;
+  started_at: string;
+  finished_at: string | null;
+  current_round: number;
+  rounds: RoundInfo[];
+  error: string | null;
+  sites?: Record<string, Record<string, number | null>>;
+  consortium?: Record<string, number | null>;
+  decision_threshold?: number;
+  fairness?: {
+    recall_by_group: Record<string, number | null>;
+    positives_by_group: Record<string, number>;
+    education_recall_gap: number | null;
+  } | null;
+  gate?: Gate;
+  egress?: Record<string, { payloads_sent: number; blocked: number }>;
+  model_version?: string;
+  model_status?: 'released' | 'rejected';
+}
+
+export interface ModelVersion {
+  version_id: string;
+  task: Task;
+  version: number;
+  sha256: string;
+  created_at: string;
+  status: 'released' | 'rejected';
+  gate: Gate;
+  metrics: {
+    consortium: Record<string, number | null>;
+    sites: Record<string, Record<string, number | null>>;
+  };
+  training: RunConfig;
+  active: boolean;
+  activated_at: string | null;
+  activated_by: string | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  ts: string;
+  actor: string;
+  action: string;
+  target: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface Overview {
+  node: { site_id: string; name: string };
+  sites: number;
+  active_models: Record<Task, ModelVersion | null>;
+  pending_versions: string[];
+  latest_run: {
+    run_id: string;
+    status: Run['status'];
+    current_round: number;
+    rounds_total: number;
+    algorithm: string;
+    task: Task;
+    sites: string[];
+    started_at: string;
+    finished_at: string | null;
+    consortium?: Record<string, number | null>;
+    model_version?: string;
+    model_status?: string;
+  } | null;
+  patients: number;
+  assessments: number;
+  feedback: { counts: Record<string, number>; agreement_rate: number | null };
+  recent_activity: AuditEntry[];
+}

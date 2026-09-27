@@ -1,12 +1,18 @@
 import math
 import time
+from contextlib import asynccontextmanager
 from typing import Dict, List
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from backend.app.api.routes import (
+    audit_router,
     auth_router,
+    clinical_router,
+    consortium_router,
+    model_versions_router,
+    overview_router,
     datasets_router,
     explainability_router,
     federated_router,
@@ -16,11 +22,25 @@ from backend.app.api.routes import (
     training_router,
 )
 from backend.app.core import settings
+from backend.app.core.seed import seed_demo_data
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Create the node database and, on first start, the demo accounts and synthetic patients."""
+    seed_demo_data()
+    yield
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Privacy-Preserving Multimodal Deep Learning for Alzheimer's Disease Diagnosis REST API",
+    description=(
+        "FedXAI clinical node API: structured-feature assessment of MCI progression risk with SHAP "
+        "explanations, federated training across hospitals, model registry and audit log. "
+        "The /training, /federated, /explainability, /models, /datasets and /status endpoints belong "
+        "to the earlier 3D-MRI research prototype and are not used by the clinical interface."
+    ),
+    lifespan=lifespan,
 )
 
 
@@ -102,7 +122,14 @@ app.add_middleware(
     allow_headers=settings.CORS_ALLOW_HEADERS,
 )
 
-# Register API Routers
+# Clinical node (PRD v2.2 workflow)
+app.include_router(overview_router, prefix=settings.API_PREFIX, tags=["Overview"])
+app.include_router(clinical_router, prefix=settings.API_PREFIX, tags=["Patients and assessments"])
+app.include_router(consortium_router, prefix=f"{settings.API_PREFIX}/consortium", tags=["Consortium training"])
+app.include_router(model_versions_router, prefix=f"{settings.API_PREFIX}/model-versions", tags=["Model registry"])
+app.include_router(audit_router, prefix=f"{settings.API_PREFIX}/audit", tags=["Audit log"])
+
+# Earlier research prototype (3D MRI multimodal pipeline)
 app.include_router(health_router, prefix=settings.API_PREFIX, tags=["Health"])
 app.include_router(auth_router, prefix=settings.API_PREFIX, tags=["Authentication"])
 app.include_router(models_router, prefix=settings.API_PREFIX, tags=["Models"])

@@ -16,3 +16,5 @@ httpx>=0.24.0
 grpcio>=1.60.0
 protobuf>=4.25.0
 grpcio-tools>=1.60.0
+python-dotenv>=1.0.0
+python-multipart>=0.0.6
