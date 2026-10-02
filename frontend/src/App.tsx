@@ -53,7 +53,7 @@ export const App: React.FC = () => {
   } else if (page === 'training') {
     content = <TrainingPage isAdmin={isAdmin} onNavigate={navigate} />;
   } else if (page === 'sites') {
-    content = <SitesPage />;
+    content = <SitesPage isAdmin={isAdmin} />;
   } else if (page === 'models') {
     content = <ModelVersionsPage isAdmin={isAdmin} />;
   } else if (page === 'reports') {
