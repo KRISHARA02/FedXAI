@@ -6,7 +6,11 @@ import numpy as np
 import pytest
 import torch
 
-from ml.federated.federation import FederationConfig, SiteNode, _train_rounds, aggregate, fit_preprocessor, run_federation
+import torch.nn.functional as F
+
+from ml.federated.federation import (
+    FederationConfig, SiteNode, _train_rounds, aggregate, fit_preprocessor, per_sample_gradients, run_federation,
+)
 from ml.federated.privacy import dp_sgd_epsilon
 from ml.model_registry import ModelRegistry
 from ml.models.tabular_mlp import TabularMLP
@@ -58,6 +62,20 @@ def test_sites_only_send_deltas_counts_and_metrics(site_records):
     payload = nodes[0].train_round(model, control, FederationConfig(), 1, seed=1)
     assert set(payload) == {"kind", "site_id", "round", "num_samples", "delta_weights", "delta_control", "metrics"}
     assert payload["num_samples"] == len(nodes[0].train_df)
+
+
+def test_per_sample_gradients_match_one_backward_pass_per_patient():
+    """DP-SGD clips each patient's own gradient; the vectorised version must give exactly those gradients."""
+    torch.manual_seed(0)
+    model = TabularMLP(10, 3).eval()  # dropout off, so both paths see the same network
+    x, y, w = torch.randn(8, 10), torch.randint(0, 3, (8,)), torch.rand(8) + 0.5
+    grads, losses = per_sample_gradients(model, x, y, w)
+    names, params = zip(*model.named_parameters())
+    for i in range(8):
+        loss = F.cross_entropy(model(x[i:i + 1]), y[i:i + 1]) * w[i]
+        for name, expected in zip(names, torch.autograd.grad(loss, params)):
+            assert torch.allclose(grads[name][i], expected, atol=1e-6)
+        assert losses[i].item() == pytest.approx(loss.item(), abs=1e-6)
 
 
 def test_epsilon_accountant_behaves():

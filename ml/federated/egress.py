@@ -8,6 +8,8 @@ Allowed out of a site (PRD figure 9):
   - the number of training samples
   - aggregate metrics (known names, numbers only; per-group counts for fairness)
   - harmonisation sums (counts, sums, sums of squares, X^T X, X^T y)
+  - calibration sums: the gradient and Hessian of the site's validation loss for the
+    1-2 calibration parameters, and per-threshold counts of validation patients
 Everything else - strings, patient rows, unknown keys, arrays of an unexpected
 shape - is rejected.
 """
@@ -19,6 +21,7 @@ from typing import Dict, Iterable, Optional, Tuple
 import numpy as np
 
 from ml.data.cohort import MODEL_FEATURES, VOLUMETRIC_FEATURES
+from ml.evaluation.calibration import THRESHOLD_GRID
 
 
 class EgressViolation(Exception):
@@ -31,11 +34,13 @@ ALLOWED_KEYS = {
     "model_update": {"kind", "site_id", "round", "num_samples", "delta_weights", "delta_control", "metrics"},
     "evaluation": {"kind", "site_id", "round", "metrics", "group_counts"},
     "harmonisation_sums": {"kind", "site_id", "stage", "sums"},
+    "calibration_sums": {"kind", "site_id", "stage", "sums"},
 }
 
 ALLOWED_METRICS = {
     "n", "positives", "pr_auc", "roc_auc", "recall_at_spec70", "threshold_at_spec70",
     "balanced_accuracy", "macro_f1", "train_loss", "local_steps", "epsilon",
+    "recall_at_threshold", "specificity_at_threshold", "brier", "ece",
 }
 
 HARMONISATION_STAGES = {
@@ -108,6 +113,9 @@ def check_payload(payload: dict, weight_shapes: Optional[Dict[str, Tuple[int, ..
             for key, value in counts.items():
                 _check_number(value, f"group_counts.{group}.{key}")
 
+    elif kind == "calibration_sums":
+        _check_calibration(payload.get("stage"), payload["sums"])
+
     else:
         stage = payload.get("stage")
         if stage not in HARMONISATION_STAGES:
@@ -122,6 +130,27 @@ def check_payload(payload: dict, weight_shapes: Optional[Dict[str, Tuple[int, ..
                     _check_array(value, shape, f"sums.{feature}.{field}")
                 else:
                     _check_number(value, f"sums.{feature}.{field}")
+
+
+def _check_calibration(stage, sums) -> None:
+    if stage == "newton":
+        _check_exact_keys(sums, {"n", "grad", "hess"}, "sums")
+        _check_number(sums["n"], "sums.n")
+        size = len(np.atleast_1d(np.asarray(sums["grad"])))
+        if size not in (1, 2):
+            raise EgressViolation("sums.grad: calibration has one or two parameters")
+        _check_array(sums["grad"], (size,), "sums.grad")
+        _check_array(sums["hess"], (size, size), "sums.hess")
+    elif stage == "threshold":
+        _check_exact_keys(sums, {"n", "positives_at_or_above", "negatives_at_or_above"}, "sums")
+        _check_number(sums["n"], "sums.n")
+        for field in ("positives_at_or_above", "negatives_at_or_above"):
+            _check_array(sums[field], (len(THRESHOLD_GRID),), f"sums.{field}")
+            counts = np.asarray(sums[field], dtype=float)
+            if np.any(counts < 0) or np.any(counts != np.round(counts)):
+                raise EgressViolation(f"sums.{field}: expected non-negative whole counts")
+    else:
+        raise EgressViolation(f"unknown calibration stage {stage!r}")
 
 
 def _check_metrics(metrics) -> None:

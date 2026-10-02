@@ -51,7 +51,7 @@ Full table with evidence: [docs/SRS_GAP_ANALYSIS.md](docs/SRS_GAP_ANALYSIS.md#5-
 | Status | Requirements |
 |---|---|
 | Implemented | FR-02 local training, FR-03 versioning/signing/activation/rollback, FR-04 local inference, FR-05 progression + staging, FR-06 parameters with units, FR-07 ICV adjustment + harmonisation frozen in the model, FR-08 missing data, FR-09 SHAP + summary, FR-10 no result without explanation, FR-11 two-pane screen, FR-12 agree/uncertain/disagree, FR-13 report export, FR-16 same answer at every node, FR-17 egress allow-list, FR-18 DP-SGD with reported epsilon, FR-19 tamper-evident audit log, FR-21 visits over time, FR-22 what-if re-run, FR-25 release gate |
-| Partial | FR-01 (SCAFFOLD, FedAvg, FedProx; no Flower, no FedNova), FR-20 (per-site metrics and fairness gap per run; no separate consortium dashboard), FR-23 (base model trained on ADNI baseline tables from 73 sites grouped into three nodes, not on separate hospital data), FR-24 (runs are started manually, not scheduled) |
+| Partial | FR-01 (SCAFFOLD, FedAvg, FedProx; FedAvg is the default because the three tie on ADNI; no Flower, no FedNova), FR-20 (per-site metrics and fairness gap per run; no separate consortium dashboard), FR-23 (base model trained on ADNI baseline tables from 73 sites grouped into three nodes, not on separate hospital data), FR-24 (runs are started manually, not scheduled) |
 | Not implemented | FR-14, FR-15 patient app and document OCR; FR-26 to FR-30 patient health assistant; FR-31 (version 2) |
 
 ## 5. System architecture
@@ -98,6 +98,7 @@ microservices or external services.
 | `ml/federated/privacy.py` | `dp_sgd_epsilon`: Renyi-DP accountant for DP-SGD (plus the older update-noise functions) |
 | `ml/explainability/shapley.py` | Shapley values by sampled feature orderings; ranking; plain-language summary |
 | `ml/evaluation/clinical_metrics.py` | PR-AUC, recall at specificity 0.70, balanced accuracy, recall per education band and sex |
+| `ml/evaluation/calibration.py` | Platt / temperature scaling fitted from site sums, the validation-chosen threshold, Brier score and calibration error |
 | `ml/model_registry.py` | Artefact storage, hashing, signing, release status, activation, roll back, verified loading |
 | `backend/app/core/` | Settings, SQLite schema, sessions and password hashing, audit chain, first-start seeding |
 | `backend/app/services/clinical_service.py` | Patients, visits, assessment (inference + SHAP), feedback, report |
@@ -113,7 +114,10 @@ still run.
 
 ## 7. Federated learning workflow
 
-One training run (`run_federation` in `ml/federated/federation.py`):
+One training run (`run_federation` in `ml/federated/federation.py`). Each site splits its
+labelled patients 65 / 15 / 20 % into training, validation and test (stratified). Training uses
+only the first; calibration and the threshold only the second; every reported score only the
+third.
 
 1. **Harmonisation.** Each site sends three sets of sums: `X^T X` and `X^T y` for brain volumes
    against age and sex; residual counts, sums and squares; and feature moments. The server turns
@@ -132,27 +136,31 @@ One training run (`run_federation` in `ml/federated/federation.py`):
    - the server aggregates: `w <- w + sum_k (n_k / n) delta_w_k`, and for SCAFFOLD
      `c <- c + (1/K) sum_k delta_c_k`;
    - each site scores the new model on its held-out split and reports only metrics.
-4. **After the last round:** the decision threshold is set to the sample-weighted average of the
-   sites' specificity-0.70 thresholds; sites report true-positive counts per education band and
-   sex; each site's epsilon is computed; each site also trains a model on its own data alone for
-   comparison.
+4. **After the last round:** calibration (Platt scaling for progression, temperature scaling
+   for staging) is fitted by Newton's method from each site's validation-loss gradient and
+   Hessian, and the decision threshold is the lowest calibrated probability whose pooled
+   validation specificity is at least 0.70, from per-threshold counts
+   (`ml/evaluation/calibration.py`). Sites then score their test patients and report the metrics,
+   recall and specificity at that threshold, calibration error, and true-positive counts per
+   education band and sex; each site's epsilon is computed; each site also trains a model on its
+   own data alone for comparison.
 5. **Release gate:** the version is *released* only if every site's held-out score is within
    0.02 of the active version's score and every site's epsilon is at most 5 (NFR-05).
    Otherwise it is stored as *rejected* and cannot be activated.
 
-Measured on the synthetic cohort (progression task, 10 rounds, 5 seeds,
-`python -m scripts.compare_aggregation`):
+Measured on the synthetic cohort (progression task, default settings, 10 seeds,
+`python -m scripts.compare_aggregation --seeds 10 --first-seed 10`):
 
-| | Consortium PR-AUC, DP-SGD (epsilon <= 4.2) | Consortium PR-AUC, no DP |
+| | Consortium PR-AUC, DP-SGD (epsilon <= 4.89) | Consortium PR-AUC, no DP |
 |---|---|---|
-| FedAvg | 0.698 +/- 0.057 | 0.720 +/- 0.038 |
-| FedProx | 0.698 +/- 0.057 | 0.721 +/- 0.038 |
-| SCAFFOLD | 0.691 +/- 0.053 | 0.716 +/- 0.034 |
+| FedAvg | 0.700 +/- 0.050 | 0.712 +/- 0.046 |
+| FedProx | 0.700 +/- 0.049 | 0.712 +/- 0.046 |
+| SCAFFOLD | 0.684 +/- 0.039 | 0.716 +/- 0.037 |
 
-SCAFFOLD and FedAvg are effectively tied here, which matches the PRD's own finding that site
-harmonisation removes most of the drift SCAFFOLD corrects. Federation helps the smallest site
-(Hospital C) by +5 to +11 PR-AUC points over training alone with DP, and +3 to +4 without.
-These are synthetic-data numbers.
+With DP, SCAFFOLD is slightly worse than FedAvg here (paired p = 0.010); without DP they tie.
+This matches the PRD's own finding that site harmonisation removes most of the drift SCAFFOLD
+corrects. Federation helps the smallest site (Hospital C) by +8 PR-AUC points over training alone
+with DP and +3 without. These are synthetic-data numbers.
 
 ### Results on ADNI
 
@@ -171,26 +179,54 @@ sites). Definitions are in `ml/data/adni.py`.
 | **Total** | **1,203** | **1,292** | **462** | **249** | **680** | **363** |
 
 The progression task uses the 929 MCI participants with a 24-month outcome (26.8 % converters,
-so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 60 %, CSF 46 %, MRI
-volumes 35 %, plasma p-tau217 100 % (not in the extracted tables).
+so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 29 % (scored from its items
+where ADNI left the total empty), CSF 46 %, MRI volumes 35 %, plasma p-tau217 100 % (not in
+the extracted tables).
 
-Progression task, 10 rounds, 5 seeds, mean +/- std of held-out PR-AUC (`python -m
-scripts.compare_aggregation --data sites`). Brackets: gain over the same node training alone,
-in points.
+Each site splits its labelled patients 65 / 15 / 20 % into training, validation and test.
+Default settings, 10 fresh seeds (10-19), test patients only (`python -m
+scripts.compare_aggregation --data sites --seeds 10 --first-seed 10`). Brackets: gain over the
+same node training alone, in points.
 
-| | DP-SGD (epsilon <= 4.2) | Hospital A | Hospital B | Hospital C | No DP | Hospital A | Hospital B | Hospital C |
-|---|---|---|---|---|---|---|---|---|
-| FedAvg | 0.689 +/- 0.044 | 0.680 (+1.4) | 0.690 (+9.7) | 0.712 (+3.3) | 0.752 +/- 0.030 | 0.735 (+1.6) | 0.780 (+5.3) | 0.743 (+2.9) |
-| FedProx | 0.690 +/- 0.046 | 0.684 (+1.8) | 0.688 (+9.5) | 0.717 (+3.8) | 0.751 +/- 0.030 | 0.732 (+1.3) | 0.780 (+5.3) | 0.741 (+2.7) |
-| SCAFFOLD | 0.706 +/- 0.033 | 0.700 (+3.4) | 0.708 (+11.5) | 0.716 (+3.7) | 0.745 +/- 0.028 | 0.732 (+1.3) | 0.772 (+4.5) | 0.726 (+1.2) |
+| Progression, PR-AUC | DP-SGD (epsilon <= 4.57) | Hospital A | Hospital B | Hospital C | No DP |
+|---|---|---|---|---|---|
+| **FedAvg (default)** | **0.700 +/- 0.047** | 0.704 (+1.6) | 0.678 (+9.6) | 0.739 (+12.6) | 0.726 +/- 0.056 |
+| FedProx | 0.700 +/- 0.048 | 0.704 (+1.7) | 0.678 (+9.6) | 0.739 (+12.6) | 0.725 +/- 0.056 |
+| SCAFFOLD | 0.694 +/- 0.064 | 0.688 (+0.0) | 0.672 (+9.0) | 0.764 (+15.2) | 0.726 +/- 0.057 |
 
-Recall on converters at specificity 0.70 (SCAFFOLD): 0.843 +/- 0.089 with DP, 0.895 +/- 0.050
-without. Both PRD targets (PR-AUC >= 0.70, recall >= 0.80 at specificity 0.70) are met by
-SCAFFOLD with DP on average, with wide seed-to-seed spread (test sets of about 190 MCI
-participants). Every node gains from federation; the gain is largest with DP, where each node's
-own data is too small to train well under noise. The education fairness gap cannot be judged:
-ADNI participants are highly educated and the "< 12 years" band holds one converter per test split.
-The staging task (CN / MCI / AD) was not run on ADNI.
+At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.70
+on test patients with DP (0.86 / 0.69 without). Staging (CN / MCI / AD, 5 seeds): balanced
+accuracy 0.802 +/- 0.017 with DP (epsilon <= 2.36) and 0.841 +/- 0.010 without; SCAFFOLD ties
+FedAvg there too.
+
+**How the defaults were chosen.** `python -m scripts.tune_dp --data sites` tried 96
+combinations of algorithm, batch size, learning rate and clip norm, then rounds and local
+epochs for the best of them, each with the smallest noise that keeps every site's epsilon <= 5,
+ranked by validation PR-AUC over 5 seeds. On 10 fresh seeds the chosen setting (FedAvg, learning
+rate 0.05, clip 2.0) beat the earlier default (SCAFFOLD, 0.1, clip 1.0) by +0.013 PR-AUC (better
+in 8 of 10 seeds, Wilcoxon p = 0.014) at the same noise 1.8 and epsilon 4.57, cutting the cost
+of DP from 4.0 to 2.7 points. More rounds or local epochs did not help: under a fixed budget
+they need more noise. FedAvg, FedProx and SCAFFOLD were indistinguishable on ADNI in every
+paired comparison (p >= 0.25); FedAvg is the default because it is the simplest and sends the
+least.
+
+**Calibration.** With DP the raw probabilities were already close to observed rates. Without
+DP the model overstated risk (mean estimate 40 % against 27 % observed; calibration error
+0.138), and Platt scaling fitted on validation patients brought the error to 0.056.
+
+**Explanations** (`python -m scripts.explain_global --data sites`, 5 seeds, 935 test patients):
+the largest contributions come from ADAS-Cog 13, RAVLT immediate recall, FAQ, entorhinal volume
+and APOE e4, and all 14 measurements with a clear effect push the estimate in the direction the
+literature expects (for example a smaller hippocampus raises the risk). Under DP the order of
+the measurements varies between training runs (mean rank correlation 0.57; 0.77 without DP):
+the leading factors are stable, the order of the minor ones is not. The check found and fixed
+two problems: plasma p-tau217, never measured in ADNI, was blamed in every explanation because
+the SHAP reference treated every test as measured; and MoCA pointed the wrong way while ADNI's
+empty MoCA totals were ignored (now scored from the items: labelled MCI patients with a MoCA
+went from 17 % to 62 %).
+
+The education fairness gap cannot be judged on ADNI: participants are highly educated and the
+"< 12 years" band holds about one converter per test split.
 
 ## 8. Explainable AI workflow
 
@@ -201,11 +237,14 @@ For an assessment (`clinical_service.run_assessment`):
    if more than 50 % of the 19 model inputs are missing, the assessment is refused.
 3. The record is ICV-adjusted, harmonised with this site's frozen parameters, standardised, and
    missing values are flagged.
-4. The MLP gives class probabilities. For progression, `p(convert)` is compared with the
+4. The MLP's outputs go through the version's calibration, giving class probabilities that match
+   observed rates on validation patients. For progression, `p(convert)` is compared with the
    version's decision threshold ("elevated" or "lower" risk). **Confidence** is the distance of
-   the estimate from that threshold on a 0 to 1 scale. It is not a calibrated certainty.
+   the estimate from that threshold on a 0 to 1 scale; it is not itself a probability.
 5. **SHAP:** each clinical feature is one player. Switching a feature off replaces its inputs
-   with those of the reference patient, the consortium average. Shapley values are estimated from
+   with those of the reference patient, the consortium average: every value at the consortium
+   mean and every missing-value flag at the consortium's missing rate, so a test that is never
+   done gets no credit or blame. Shapley values are estimated from
    128 sampled orderings (antithetic pairs, fixed seed). The contributions sum exactly to
    `p(this patient) - p(average patient)`.
 6. If SHAP fails or the contributions do not add up, the assessment is **withheld** (FR-10).
@@ -224,6 +263,7 @@ SHAP describes what the model weighted. It does not establish medical causation.
 | The SCAFFOLD site control variate `c_i` | Training sample count |
 | | Aggregate metrics (known names, numbers only) and per-group counts |
 | | Harmonisation sums (counts, sums, `X^T X`, `X^T y`) |
+| | Calibration sums (validation-loss gradient and Hessian for 1-2 parameters; per-threshold validation counts) |
 
 What is real and what is simulated:
 
@@ -232,10 +272,12 @@ What is real and what is simulated:
   canary identifiers into all three cohorts and check that none appears in the recorded traffic.
 * **DP-SGD (real).** Per-patient clipping and Gaussian noise. Epsilon comes from the Renyi-DP
   bound of the sampled Gaussian mechanism. The bound assumes Poisson sampling, while training uses
-  shuffled fixed-size batches, the usual approximation. Default settings: noise 1.8, clip 1.0,
-  batch 16, 10 rounds, epsilon between 2.2 and 4.2 per site at delta = 1e-5.
-* **Model artefacts** contain weights, preprocessing statistics and a reference vector of zeros,
-  with no patient rows. A test checks this.
+  shuffled fixed-size batches, the usual approximation. Default settings: noise 1.8, clip 2.0,
+  batch 16, learning rate 0.05, 10 rounds; at delta = 1e-5 the largest site epsilon is 4.57 on
+  ADNI and 4.89 on the synthetic cohort (progression). The release gate rejects any run above 5.
+* **Model artefacts** contain weights, preprocessing statistics, the calibration, the threshold
+  and the SHAP reference (zeros and the consortium's missing rates), with no patient rows. A test
+  checks this.
 * **Simulated:** the three hospitals run in one process, so the trust boundary is enforced in
   code, not by separate machines or a network. There is no TLS, no encryption at rest and no
   secure aggregation.
@@ -354,15 +396,18 @@ committed or shared outside the ADNI data use agreement.
 Other commands:
 
 ```bash
-python -m scripts.compare_aggregation --seeds 5          # FedAvg vs FedProx vs SCAFFOLD, with DP
-python -m scripts.compare_aggregation --seeds 5 --no-dp
-python scripts/generate_pdf.py                           # PROJECT_REPORT.md -> FedXAI_Project_Report.pdf
+python -m scripts.compare_aggregation --seeds 10                  # FedAvg vs FedProx vs SCAFFOLD, paired, with DP
+python -m scripts.compare_aggregation --seeds 10 --no-dp
+python -m scripts.compare_aggregation --data sites --task staging # on the ADNI nodes
+python -m scripts.tune_dp --data sites                            # DP settings within epsilon <= 5, ranked on validation
+python -m scripts.explain_global --data sites                     # what drives the model; direction and stability
+python scripts/generate_pdf.py                                    # PROJECT_REPORT.md -> FedXAI_Project_Report.pdf
 ```
 
 ## 15. Testing
 
 ```bash
-python -m pytest tests -q                  # 113 tests, about 75 s on a laptop CPU
+python -m pytest tests -q                  # 128 tests, about 50 s on a laptop CPU
 cd frontend && npx tsc --noEmit && npm run build
 python -m scripts.ui_smoke_test            # browser walk-through; needs both servers and Playwright
 ```
@@ -372,10 +417,11 @@ The structured-feature pipeline is covered by these files:
 | File | Covers |
 |---|---|
 | `test_cohort_preprocessing.py` | Reproducible cohort, conversion rate, ICV adjustment, harmonisation removes the site offset, missing-data rules |
-| `test_egress_guard.py` | Allow-list accepts valid payloads and rejects nine kinds of leak; canary identifiers never appear in recorded traffic |
-| `test_federated_scaffold.py` | SCAFFOLD equals FedAvg in round 1 and differs after; sample-weighted aggregation; payload contents; accountant behaviour; release gate rejects non-DP models and compares against the active version |
-| `test_shap_and_registry.py` | Shapley values match the closed form for a linear model, add up and are deterministic; activation and roll back; rejected versions cannot be activated; tampered or wrongly signed artefacts are refused; artefacts hold no patient data; two nodes give identical output |
-| `test_adni_cohort.py` | ADNI builder on hand-made ADNI-shaped tables: 24-month labels, baseline matching and screening window, "not done" codes, Elecsys clipping, failed segmentations, FreeSurfer calibration, whole sites per node |
+| `test_egress_guard.py` | Allow-list accepts valid payloads and rejects nine kinds of leak, and calibration payloads that could carry more; canary identifiers never appear in recorded traffic |
+| `test_federated_scaffold.py` | SCAFFOLD equals FedAvg in round 1 and differs after; sample-weighted aggregation; payload contents; vectorised per-patient gradients equal one backward pass per patient; accountant behaviour; release gate rejects non-DP models and compares against the active version |
+| `test_calibration.py` | Calibration fitted from site sums equals pooled maximum likelihood (Platt and temperature); the threshold meets specificity 0.70 on pooled validation counts; Brier and calibration error; a run keeps training, validation and test apart and stores the calibration in the artefact |
+| `test_shap_and_registry.py` | Shapley values match the closed form for a linear model, add up and are deterministic; a measurement nobody has gets no credit; activation and roll back; rejected versions cannot be activated; tampered or wrongly signed artefacts are refused; artefacts hold no patient data; two nodes give identical output |
+| `test_adni_cohort.py` | ADNI builder on hand-made ADNI-shaped tables: 24-month labels, baseline matching and screening window, "not done" codes, Elecsys clipping, failed segmentations, FreeSurfer calibration, MoCA scored from items, whole sites per node |
 | `test_clinical_api.py` | Sign-in required; role checks; full assessment workflow under 5 s; what-if stores nothing; missing-data refusal; range validation; no result without explanation; audit chain detects an edit |
 
 The 71 tests of the earlier research track also still pass.
@@ -389,9 +435,13 @@ The 71 tests of the earlier research track also still pass.
   federation rather than inside it. The synthetic cohort remains the default for development.
 * **One process.** The hospitals are simulated in-process; there is no Flower, gRPC or network
   boundary for the structured pipeline.
-* The decision threshold and "recall at specificity 0.70" are chosen on the same held-out split
-  they are reported on, which is optimistic.
-* Probabilities are not calibrated, and "confidence" is a margin from the threshold.
+* The threshold and the calibration are fitted on 15 % of each site's patients (about 140 MCI
+  patients in total on ADNI), so the specificity reached on new patients varies around the 0.70
+  target (0.70 on average over 10 seeds, single runs from 0.59 to 0.76). Per-site test sets
+  are small, so the reported calibration error is noisy.
+* "Confidence" is a margin from the threshold, not a probability.
+* Under DP, explanations vary between training runs (rank correlation 0.57 across seeds): the
+  leading factors are stable, the order of the minor ones is not.
 * The fairness gap is measured on small test groups (about 20 converters per education band) and
   is noisy.
 * Harmonisation is location/scale only (no empirical-Bayes shrinkage); a site unknown to the
@@ -433,14 +483,15 @@ FedXAI/
 │   ├── models/                    tabular_mlp.py + legacy MRI / clinical / fusion networks
 │   ├── federated/                 federation.py, egress.py, privacy.py + legacy coordinator and gRPC transport
 │   ├── explainability/            shapley.py + legacy Grad-CAM / occlusion explainer
-│   ├── evaluation/                clinical_metrics.py, metrics.py
+│   ├── evaluation/                clinical_metrics.py, calibration.py, metrics.py
 │   └── model_registry.py
 ├── frontend/src/
 │   ├── pages/                     Login, Overview, Patients, PatientWorkspace, Training, Sites, ModelVersions, Reports
 │   ├── components/                ShapChart, LineChart, RunReport, ValuesForm, Common, format
 │   ├── services/api.ts            typed API client and session storage
 │   └── types/index.ts
-├── scripts/                       compare_aggregation, create_user, ui_smoke_test, generate_pdf + legacy scripts
+├── scripts/                       compare_aggregation, tune_dp, explain_global, extract_adnimerge, build_adni_cohort,
+│                                  create_user, ui_smoke_test, generate_pdf + legacy scripts
 ├── tests/                         pytest suite
 ├── docs/SRS_GAP_ANALYSIS.md       requirement-by-requirement mapping
 ├── PROJECT_REPORT.md              project report (source of FedXAI_Project_Report.pdf)

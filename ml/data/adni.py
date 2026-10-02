@@ -18,7 +18,9 @@ Definitions
 Feature sources
   age               baseline date - date of birth (PTDEMOG PTDOB, month/year)
   sex, education    PTDEMOG PTGENDER, PTEDUCAT
-  mmse, moca        MMSE MMSCORE, MOCA MOCA
+  mmse              MMSE MMSCORE
+  moca              MOCA MOCA; where the total is empty (ADNIGO, ADNI2) it is scored from the
+                    items (moca_from_items), which reproduces every ADNI3/4 total exactly
   adas_cog13        ADAS TOTAL13
   cdr_sb            CDR CDRSB
   faq               FAQ FAQTOTAL
@@ -183,6 +185,35 @@ def calibrate_freesurfer(cohort: pd.DataFrame, reference: str = "6.0") -> Dict[s
     return factors
 
 
+MOCA_ONE_POINT_ITEMS = ["TRAILS", "CUBE", "CLOCKCON", "CLOCKNO", "CLOCKHAN", "LION", "RHINO", "CAMEL",
+                        "DIGFOR", "DIGBACK", "REPEAT1", "REPEAT2", "ABSTRAN", "ABSMEAS",
+                        "DATE", "MONTH", "YEAR", "DAY", "PLACE", "CITY"]
+
+
+def moca_from_items(table: pd.DataFrame) -> pd.Series:
+    """MoCA total from the item responses, as ADNI scores it (no education point).
+
+    Visuospatial/executive, naming, digit span, repetition, abstraction and orientation items
+    score 1 each; letter tapping 1 if at most one error; serial 7s 3/2/1/0 for 4-5/2-3/1/0
+    correct; fluency 1 for 11+ words; delayed recall 1 per word recalled without a cue.
+    Empty when any item is missing.
+    """
+    needed = MOCA_ONE_POINT_ITEMS + [f"SERIAL{i}" for i in range(1, 6)] + [f"DELW{i}" for i in range(1, 6)] + ["LETTERS", "FFLUENCY"]
+    if any(c not in table for c in needed):
+        return pd.Series(np.nan, index=table.index)
+
+    def correct(column: str, answer: str = "Correct") -> pd.Series:
+        return (table[column] == answer).astype(float).where(table[column].notna())
+
+    items = pd.concat([correct(c) for c in MOCA_ONE_POINT_ITEMS], axis=1).sum(axis=1, min_count=len(MOCA_ONE_POINT_ITEMS))
+    serial = pd.concat([correct(f"SERIAL{i}") for i in range(1, 6)], axis=1).sum(axis=1, min_count=5)
+    serial_points = pd.cut(serial, [-1, 0, 1, 3, 5], labels=[0, 1, 2, 3]).astype(float)
+    letters = (pd.to_numeric(table["LETTERS"], errors="coerce") <= 1).astype(float).where(table["LETTERS"].notna())
+    fluency = (pd.to_numeric(table["FFLUENCY"], errors="coerce") >= 11).astype(float).where(table["FFLUENCY"].notna())
+    recall = pd.concat([correct(f"DELW{i}", "Correct with No Cue") for i in range(1, 6)], axis=1).sum(axis=1, min_count=5)
+    return items + serial_points + letters + fluency + recall
+
+
 def _numeric(table: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
     out = table.copy()
     for c in columns:
@@ -204,15 +235,17 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
     out["sex"] = out["rid"].map(per_rid["PTGENDER"]).map({"Male": 1.0, "Female": 0.0})
     out["education_years"] = out["rid"].map(per_rid["PTEDUCAT"])
 
+    moca = _read(adni_dir, "MOCA")
+    moca["MOCA"] = pd.to_numeric(moca["MOCA"], errors="coerce").fillna(moca_from_items(moca))
     sources = [
         ("MMSE", "VISDATE", {"MMSCORE": "mmse"}),
-        ("MOCA", "VISDATE", {"MOCA": "moca"}),
+        (moca, "VISDATE", {"MOCA": "moca"}),
         ("ADAS", "VISDATE", {"TOTAL13": "adas_cog13"}),
         ("CDR", "VISDATE", {"CDRSB": "cdr_sb"}),
         ("FAQ", "VISDATE", {"FAQTOTAL": "faq"}),
     ]
     for table, date_col, columns in sources:
-        data = _numeric(_read(adni_dir, table), list(columns))
+        data = _numeric(table if isinstance(table, pd.DataFrame) else _read(adni_dir, table), list(columns))
         picked = _nearest(base, data.dropna(subset=list(columns), how="all"), date_col, list(columns))
         for src, name in columns.items():
             out[name] = picked[src].to_numpy()

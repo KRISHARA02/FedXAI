@@ -114,3 +114,16 @@ def test_site_records_have_the_synthetic_layout(cohort):
     for node, records in sites.items():
         assert {"subject_id", "site_id", "diagnosis", "converted_24m", "icv", *MODEL_FEATURES} <= set(records.columns)
         assert (records["site_id"] == node).all()
+
+
+def test_moca_scored_from_items():
+    from ml.data.adni import MOCA_ONE_POINT_ITEMS, moca_from_items
+    perfect = {c: "Correct" for c in MOCA_ONE_POINT_ITEMS + [f"SERIAL{i}" for i in range(1, 6)]}
+    perfect.update({f"DELW{i}": "Correct with No Cue" for i in range(1, 6)}, LETTERS=0, FFLUENCY=14)
+    weaker = dict(perfect, CUBE="Incorrect", SERIAL2="Incorrect", SERIAL4="Incorrect", LETTERS=2, FFLUENCY=9,
+                  DELW1="Correct with Category Cue", DELW3="Incorrect")
+    missing_item = {k: v for k, v in perfect.items() if k != "CITY"}
+    missing_item["CITY"] = None
+    scores = moca_from_items(pd.DataFrame([perfect, weaker, missing_item]))
+    # weaker: cube -1, serial 7s 3 correct -> 2 points (-1), letters -1, fluency -1, delayed recall 3/5 (-2)
+    assert scores.iloc[0] == 30 and scores.iloc[1] == 24 and np.isnan(scores.iloc[2])

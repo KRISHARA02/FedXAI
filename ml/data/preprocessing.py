@@ -107,6 +107,16 @@ def site_location_scale(site_sums: Dict[str, dict]) -> Tuple[Dict[str, Dict[str,
     return site_params, pooled_std
 
 
+def pooled_missing_rates(site_sums: Dict[str, dict]) -> Dict[str, float]:
+    """Share of records missing each feature, from the moment counts.
+
+    The record count is the largest feature count: age and sex are present in every record.
+    """
+    counts = {name: sum(s[name]["n"] for s in site_sums.values()) for name in MODEL_FEATURES}
+    total = max(counts.values())
+    return {name: float(1 - n / total) if total else 0.0 for name, n in counts.items()}
+
+
 def pooled_moments(site_sums: Dict[str, dict]) -> Tuple[Dict[str, float], Dict[str, float]]:
     means, stds = {}, {}
     for name in MODEL_FEATURES:
@@ -131,6 +141,7 @@ class FeaturePreprocessor:
         means: Optional[Dict[str, float]] = None,
         stds: Optional[Dict[str, float]] = None,
         max_missing_fraction: float = 0.5,
+        missing_rates: Optional[Dict[str, float]] = None,
     ) -> None:
         self.beta = beta
         self.site_params = site_params
@@ -138,6 +149,7 @@ class FeaturePreprocessor:
         self.means = means or {}
         self.stds = stds or {}
         self.max_missing_fraction = max_missing_fraction
+        self.missing_rates = missing_rates or {}
 
     @property
     def num_inputs(self) -> int:
@@ -148,6 +160,17 @@ class FeaturePreprocessor:
         """Model input columns that belong to one clinical feature: its value and its missing flag."""
         i = MODEL_FEATURES.index(feature)
         return [i, len(MODEL_FEATURES) + i]
+
+    def reference_input(self) -> np.ndarray:
+        """The consortium-average patient as a model input, used as the SHAP reference.
+
+        Standardised values are 0 (the consortium mean); each missing-value flag is the share
+        of consortium records missing that feature. With the flags at 0 instead, a measurement
+        that is almost never taken (e.g. plasma p-tau217) would be blamed in every explanation
+        for being "not measured".
+        """
+        flags = [self.missing_rates.get(name, 0.0) for name in MODEL_FEATURES]
+        return np.concatenate([np.zeros(len(MODEL_FEATURES)), flags]).astype(np.float32)
 
     def harmonise(self, df: pd.DataFrame, site_id: str) -> pd.DataFrame:
         """ICV-adjust and site-harmonise. Records from a site without parameters are only ICV-adjusted."""
@@ -199,6 +222,7 @@ class FeaturePreprocessor:
             "means": self.means,
             "stds": self.stds,
             "max_missing_fraction": self.max_missing_fraction,
+            "missing_rates": self.missing_rates,
         }
 
     @classmethod
@@ -210,4 +234,5 @@ class FeaturePreprocessor:
             means=data["means"],
             stds=data["stds"],
             max_missing_fraction=data.get("max_missing_fraction", 0.5),
+            missing_rates=data.get("missing_rates"),
         )

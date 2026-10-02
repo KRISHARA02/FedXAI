@@ -7,9 +7,10 @@ List the tables in the package:
 
 Export chosen tables (names as listed) into one zip of CSV files:
     python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz ADSL ADQS
+    python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz UCSFFSX7 --out adni_tables_2.zip
 
 The package may be the .tar.gz or its already-unpacked folder. The zip is
-written next to it as adni_tables.zip. The tables hold ADNI participant data,
+written next to it, as adni_tables.zip unless --out names another file. The tables hold ADNI participant data,
 so keep them under your ADNI data use agreement and never commit them.
 """
 
@@ -42,7 +43,7 @@ def data_files(package: Path, workdir: Path) -> dict:
     return {DATA_FILE.search(str(p)).group(2): p for p in sorted(paths)}
 
 
-def main(package: str, wanted: list) -> None:
+def main(package: str, wanted: list, out_name: str = "adni_tables.zip") -> None:
     package_path = Path(package)
     with tempfile.TemporaryDirectory() as tmp:
         files = data_files(package_path, Path(tmp))
@@ -58,7 +59,7 @@ def main(package: str, wanted: list) -> None:
         if missing:
             sys.exit(f"Not in the package: {', '.join(missing)}. Run without table names to list them.")
 
-        out = package_path.parent / "adni_tables.zip"
+        out = package_path.parent / out_name
         skipped = []
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
             for w in wanted:
@@ -80,6 +81,12 @@ def main(package: str, wanted: list) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
+    args = sys.argv[1:]
+    out_name = "adni_tables.zip"
+    if "--out" in args:
+        i = args.index("--out")
+        out_name = args[i + 1]
+        del args[i:i + 2]
+    if not args:
         sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2:])
+    main(args[0], args[1:], out_name)
