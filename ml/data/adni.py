@@ -118,14 +118,16 @@ def conversion_labels(adni_dir: str, base: pd.DataFrame) -> pd.Series:
     return base["rid"].map(labels)
 
 
-def _nearest(base: pd.DataFrame, table: pd.DataFrame, date_col: str, columns: List[str]) -> pd.DataFrame:
-    """For each participant, the table row closest to the baseline date within the window."""
+def _nearest(base: pd.DataFrame, table: pd.DataFrame, date_col: str, columns: List[str],
+             codes=("sc", "bl")) -> pd.DataFrame:
+    """For each participant, the table row closest to the anchor date (``baseline_date``) within
+    the window, or within the wider window for rows coded as the anchor visit itself (``codes``)."""
     rows = table.dropna(subset=[date_col]).copy()
     rows["RID"] = rows["RID"].astype(int)
     rows = rows.merge(base[["rid", "baseline_date"]], left_on="RID", right_on="rid")
     rows["gap"] = (pd.to_datetime(rows[date_col]) - rows["baseline_date"]).dt.days.abs()
     # Screening tests (MMSE, CDR) often precede the baseline visit by more than the window.
-    screening = rows["VISCODE2"].isin(["sc", "bl"]) if "VISCODE2" in rows else False
+    screening = rows["VISCODE2"].isin(list(codes)) if "VISCODE2" in rows else False
     keep = (rows["gap"] <= MATCH_WINDOW_DAYS) | (screening & (rows["gap"] <= SCREENING_WINDOW_DAYS))
     rows = rows[keep].sort_values(["rid", "gap"] + (["priority"] if "priority" in rows else []))
     picked = rows.groupby("rid").first()[columns]
@@ -146,7 +148,7 @@ def _whole_brain(fs: pd.DataFrame, version: str) -> pd.Series:
     return cerebrum + cerebellum_brainstem
 
 
-def _freesurfer(adni_dir: str, base: pd.DataFrame) -> pd.DataFrame:
+def _freesurfer(adni_dir: str, base: pd.DataFrame, codes=("sc", "bl")) -> pd.DataFrame:
     frames = []
     for table, version in FREESURFER_TABLES.items():
         if not os.path.exists(os.path.join(adni_dir, f"{table}.csv")):
@@ -178,7 +180,7 @@ def _freesurfer(adni_dir: str, base: pd.DataFrame) -> pd.DataFrame:
     for name in ("hippocampus", "entorhinal", "ventricles", "whole_brain"):
         plausible &= scans[name].between(FEATURE_BY_NAME[name].low, FEATURE_BY_NAME[name].high).to_numpy()
     volumes = ["hippocampus", "entorhinal", "ventricles", "whole_brain", "icv", "freesurfer"]
-    return _nearest(base, scans[plausible], "EXAMDATE", volumes)
+    return _nearest(base, scans[plausible], "EXAMDATE", volumes, codes)
 
 
 def calibrate_freesurfer(cohort: pd.DataFrame, reference: Optional[str] = None) -> Dict[str, Dict[str, float]]:
@@ -255,6 +257,34 @@ def _numeric(table: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
     return out
 
 
+def cognitive_scores(adni_dir: str, base: pd.DataFrame, codes=("sc", "bl")) -> pd.DataFrame:
+    """Cognitive and functional scores nearest each participant's anchor date (one row per base row)."""
+    out = pd.DataFrame(index=base.index)
+    moca = _read(adni_dir, "MOCA")
+    moca["MOCA"] = pd.to_numeric(moca["MOCA"], errors="coerce").fillna(moca_from_items(moca))
+    sources = [
+        ("MMSE", "VISDATE", {"MMSCORE": "mmse"}),
+        (moca, "VISDATE", {"MOCA": "moca"}),
+        ("ADAS", "VISDATE", {"TOTAL13": "adas_cog13"}),
+        ("CDR", "VISDATE", {"CDRSB": "cdr_sb"}),
+        ("FAQ", "VISDATE", {"FAQTOTAL": "faq"}),
+    ]
+    for table, date_col, columns in sources:
+        data = _numeric(table if isinstance(table, pd.DataFrame) else _read(adni_dir, table), list(columns))
+        picked = _nearest(base, data.dropna(subset=list(columns), how="all"), date_col, list(columns), codes)
+        for src, name in columns.items():
+            out[name] = picked[src].to_numpy()
+
+    trials = ["AVTOT1", "AVTOT2", "AVTOT3", "AVTOT4", "AVTOT5"]
+    nb = _numeric(_read(adni_dir, "NEUROBAT"), trials + ["AVDEL30MIN"])
+    nb["ravlt_immediate"] = nb[trials].sum(axis=1, min_count=5)
+    nb["ravlt_forgetting"] = nb["AVTOT5"] - nb["AVDEL30MIN"]
+    picked = _nearest(base, nb.dropna(subset=["ravlt_immediate"]), "VISDATE", ["ravlt_immediate", "ravlt_forgetting"], codes)
+    out["ravlt_immediate"] = picked["ravlt_immediate"].to_numpy()
+    out["ravlt_forgetting"] = picked["ravlt_forgetting"].to_numpy()
+    return out
+
+
 def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
     base = baseline_visits(adni_dir)
     out = base.copy()
@@ -268,28 +298,9 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
     out["sex"] = out["rid"].map(per_rid["PTGENDER"]).map({"Male": 1.0, "Female": 0.0})
     out["education_years"] = out["rid"].map(per_rid["PTEDUCAT"])
 
-    moca = _read(adni_dir, "MOCA")
-    moca["MOCA"] = pd.to_numeric(moca["MOCA"], errors="coerce").fillna(moca_from_items(moca))
-    sources = [
-        ("MMSE", "VISDATE", {"MMSCORE": "mmse"}),
-        (moca, "VISDATE", {"MOCA": "moca"}),
-        ("ADAS", "VISDATE", {"TOTAL13": "adas_cog13"}),
-        ("CDR", "VISDATE", {"CDRSB": "cdr_sb"}),
-        ("FAQ", "VISDATE", {"FAQTOTAL": "faq"}),
-    ]
-    for table, date_col, columns in sources:
-        data = _numeric(table if isinstance(table, pd.DataFrame) else _read(adni_dir, table), list(columns))
-        picked = _nearest(base, data.dropna(subset=list(columns), how="all"), date_col, list(columns))
-        for src, name in columns.items():
-            out[name] = picked[src].to_numpy()
-
-    trials = ["AVTOT1", "AVTOT2", "AVTOT3", "AVTOT4", "AVTOT5"]
-    nb = _numeric(_read(adni_dir, "NEUROBAT"), trials + ["AVDEL30MIN"])
-    nb["ravlt_immediate"] = nb[trials].sum(axis=1, min_count=5)
-    nb["ravlt_forgetting"] = nb["AVTOT5"] - nb["AVDEL30MIN"]
-    picked = _nearest(base, nb.dropna(subset=["ravlt_immediate"]), "VISDATE", ["ravlt_immediate", "ravlt_forgetting"])
-    out["ravlt_immediate"] = picked["ravlt_immediate"].to_numpy()
-    out["ravlt_forgetting"] = picked["ravlt_forgetting"].to_numpy()
+    cognitive = cognitive_scores(adni_dir, base)
+    for name in cognitive.columns:
+        out[name] = cognitive[name].to_numpy()
 
     apoe = _read(adni_dir, "APOERES").dropna(subset=["GENOTYPE"])
     apoe4 = apoe.groupby("RID")["GENOTYPE"].first().str.count("4").astype(float)
