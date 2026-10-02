@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { api } from '../services/api';
 
 type Tone = 'green' | 'amber' | 'red' | 'blue' | 'grey';
 
@@ -30,8 +31,19 @@ export const ErrorNotice: React.FC<{ error: string | null }> = ({ error }) =>
 
 export const Loading: React.FC<{ what?: string }> = ({ what = 'Loading' }) => <p className="muted">{what}...</p>;
 
-export const SyntheticDataNotice: React.FC = () => (
-  <div className="notice notice-warn small">
-    Development node: every patient and every hospital dataset here is synthetic. No result shown is a clinical finding.
-  </div>
-);
+// Which data the hospital nodes hold, looked up once per page load.
+let datasetLookup: Promise<boolean> | null = null;
+const hospitalsUseAdni = () =>
+  (datasetLookup ??= api.sites().then((sites) => sites.some((s) => s.dataset.startsWith('ADNI'))).catch(() => false));
+
+export const SyntheticDataNotice: React.FC = () => {
+  const [adni, setAdni] = useState(false);
+  useEffect(() => { hospitalsUseAdni().then(setAdni); }, []);
+  return (
+    <div className="notice notice-warn small">
+      {adni
+        ? 'Research node: the hospital datasets are real ADNI baseline records used for training and evaluation; the patients on this node are synthetic demo patients. No result shown is a clinical finding.'
+        : 'Development node: every patient and every hospital dataset here is synthetic. No result shown is a clinical finding.'}
+    </div>
+  );
+};
