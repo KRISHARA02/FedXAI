@@ -35,7 +35,8 @@ def data_files(package: Path, workdir: Path) -> dict:
             if not members:
                 sys.exit("No .rda/.rdata tables in the package. Data files seen:\n  "
                          + "\n  ".join(m.name for m in tar.getmembers() if "/data/" in m.name)[:3000])
-            tar.extractall(workdir, members=members)
+            options = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+            tar.extractall(workdir, members=members, **options)
             paths = [workdir / m.name for m in members]
     return {DATA_FILE.search(str(p)).group(2): p for p in sorted(paths)}
 
