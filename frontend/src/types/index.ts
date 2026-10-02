@@ -163,6 +163,7 @@ export interface Run {
   sites?: Record<string, Record<string, number | null>>;
   consortium?: Record<string, number | null>;
   decision_threshold?: number;
+  calibration?: { method: 'platt' | 'temperature'; params: number[] } | null;
   fairness?: {
     recall_by_group: Record<string, number | null>;
     positives_by_group: Record<string, number>;

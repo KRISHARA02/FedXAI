@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from ml.data.cohort import MODEL_FEATURES
 from ml.explainability.shapley import shapley_values
 from ml.federated.federation import FederationConfig, run_federation
 from ml.model_registry import IntegrityError, ModelRegistry, RegistryError
@@ -77,7 +78,12 @@ def test_artefact_holds_no_patient_data(registry_with_model, site_records):
     registry, version = registry_with_model
     text = open(os.path.join(registry.root, registry.get(version)["file"])).read()
     artefact = json.loads(text)
-    assert set(artefact["reference_input"]) == {0.0}
+    # The reference is the consortium average: values at 0, flags at the consortium's missing rates.
+    reference = np.asarray(artefact["reference_input"])
+    half = len(reference) // 2
+    assert set(reference[:half]) == {0.0}
+    assert reference[half:] == pytest.approx(registry.load(version).preprocessor.reference_input()[half:])
+    assert ((reference[half:] >= 0) & (reference[half:] <= 1)).all()
     for df in site_records.values():
         assert not any(sid in text for sid in df["subject_id"].iloc[:50])
 
@@ -90,3 +96,18 @@ def test_same_input_same_answer_at_two_nodes(registry_with_model, site_records):
     xa, _ = node_a.preprocessor.transform(record, "hospital_b")
     xb, _ = node_b.preprocessor.transform(record.copy(), "hospital_b")
     assert np.abs(node_a.predict(xa) - node_b.predict(xb)).max() < 1e-6
+
+
+def test_a_measurement_nobody_has_gets_no_credit(site_records, tmp_path):
+    """The SHAP reference uses the consortium's missing rates, so a never-measured test explains nothing."""
+    records = {k: v.assign(plasma_ptau217=np.nan) for k, v in site_records.items()}
+    registry = ModelRegistry(str(tmp_path), signing_key="test-key")
+    outcome = run_federation(FederationConfig(rounds=2, dp_enabled=False), records, registry=registry,
+                             compare_local_only=False)
+    model = registry.load(outcome.report["model_version"])
+    groups = [model.preprocessor.input_columns(f) for f in MODEL_FEATURES]
+    x, _ = model.preprocessor.transform(records["hospital_a"].iloc[:3], "hospital_a")
+    plasma = MODEL_FEATURES.index("plasma_ptau217")
+    for row in x:
+        values = shapley_values(lambda rows: model.predict(rows)[:, 1], row, model.reference, groups, num_orderings=16)
+        assert values[plasma] == 0.0

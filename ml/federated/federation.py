@@ -7,9 +7,15 @@ One training run:
                        each site trains locally, sends delta_w (+ delta_c), n, metrics
                        server aggregates -> next global model
                        each site evaluates the new model on its held-out split
-    3. Release gate    no site's held-out score may drop beyond a tolerance compared
+    3. Calibration     Platt / temperature scaling and the operating threshold, fitted
+                       from sums over each site's validation patients
+                       (ml/evaluation/calibration.py); test patients are not used
+    4. Release gate    no site's held-out score may drop beyond a tolerance compared
                        with the active version, and every site's epsilon must be <= 5
-    4. Registry        the model is stored as a signed artefact (released or rejected)
+    5. Registry        the model is stored as a signed artefact (released or rejected)
+
+Each site splits its patients into training (65 %), validation (15 %) and test (20 %),
+stratified by label. Reported scores are on the test patients only.
 
 Everything a site sends goes through SiteNode.send(), which applies the egress
 guard and keeps a JSON copy of the payload in `outbox` so tests can inspect
@@ -29,18 +35,21 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
+from torch.func import functional_call, grad_and_value, vmap
 from sklearn.model_selection import train_test_split
 
 from ml.data.cohort import DIAGNOSES, SITES
 from ml.data.preprocessing import (
     FeaturePreprocessor,
     moment_sums,
+    pooled_missing_rates,
     pooled_moments,
     regression_sums,
     residual_sums,
     site_location_scale,
     solve_regression,
 )
+from ml.evaluation import calibration as calib
 from ml.evaluation.clinical_metrics import EDUCATION_BANDS, group_recall_counts, progression_metrics, staging_metrics
 from ml.federated.egress import EgressViolation, check_payload
 from ml.federated.privacy import dp_sgd_epsilon
@@ -53,15 +62,18 @@ HEADLINE_METRIC = {"progression": "pr_auc", "staging": "balanced_accuracy"}
 @dataclass
 class FederationConfig:
     task: str = "progression"
-    algorithm: str = "scaffold"
+    # Defaults chosen with scripts/tune_dp.py on ADNI validation patients and confirmed on
+    # fresh test splits (README section 7): FedAvg ties SCAFFOLD and is simpler; clip 2.0 with
+    # learning rate 0.05 beat clip 1.0 / 0.1 by 0.013 PR-AUC at the same noise and epsilon.
+    algorithm: str = "fedavg"
     rounds: int = 10
     local_epochs: int = 1
     batch_size: int = 16
-    learning_rate: float = 0.1
+    learning_rate: float = 0.05
     fedprox_mu: float = 0.01
     dp_enabled: bool = True
     noise_multiplier: float = 1.8
-    clip_norm: float = 1.0
+    clip_norm: float = 2.0
     delta: float = 1e-5
     site_ids: List[str] = field(default_factory=lambda: [s.site_id for s in SITES])
     seed: int = 42
@@ -100,6 +112,20 @@ def _task_rows(records: pd.DataFrame, task: str) -> pd.DataFrame:
     return rows.reset_index(drop=True)
 
 
+def per_sample_gradients(model: torch.nn.Module, x: torch.Tensor, y: torch.Tensor, weights: torch.Tensor):
+    """Each patient's own gradient of their weighted loss (row i = patient i), and the losses.
+
+    Vectorised with torch.func; the same values as one autograd call per patient.
+    """
+    params = {k: p.detach() for k, p in model.named_parameters()}
+
+    def loss_of_one(p, xi, yi, wi):
+        logits = functional_call(model, p, (xi.unsqueeze(0),))
+        return F.cross_entropy(logits, yi.unsqueeze(0)) * wi
+
+    return vmap(grad_and_value(loss_of_one), in_dims=(None, 0, 0, 0), randomness="different")(params, x, y, weights)
+
+
 def _weights_as_arrays(model: torch.nn.Module) -> Dict[str, np.ndarray]:
     return {k: v.detach().cpu().numpy().copy() for k, v in model.named_parameters()}
 
@@ -107,13 +133,15 @@ def _weights_as_arrays(model: torch.nn.Module) -> Dict[str, np.ndarray]:
 class SiteNode:
     """One hospital. Its records stay in this object; only checked payloads leave it."""
 
-    def __init__(self, site_id: str, records: pd.DataFrame, task: str, seed: int = 42, test_fraction: float = 0.2) -> None:
+    def __init__(self, site_id: str, records: pd.DataFrame, task: str, seed: int = 42,
+                 test_fraction: float = 0.2, val_fraction: float = 0.15) -> None:
         self.site_id = site_id
         self.records = records
         self.task = task
         rows = _task_rows(records, task)
-        self.train_df, self.test_df = train_test_split(
-            rows, test_size=test_fraction, stratify=rows["label"], random_state=seed
+        rest, self.test_df = train_test_split(rows, test_size=test_fraction, stratify=rows["label"], random_state=seed)
+        self.train_df, self.val_df = train_test_split(
+            rest, test_size=val_fraction / (1 - test_fraction), stratify=rest["label"], random_state=seed
         )
         self.control: Optional[Dict[str, torch.Tensor]] = None  # SCAFFOLD c_i, never sent
         self.outbox: List[str] = []
@@ -150,20 +178,44 @@ class SiteNode:
         # Class-weighted loss so the minority class (pMCI) is not ignored (risk R-03).
         self.class_weights = counts.sum() / (num_classes * counts)
 
-    def _test_scores(self, model: TabularMLP, preprocessor: FeaturePreprocessor) -> np.ndarray:
-        x_test, _ = preprocessor.transform(self.test_df, self.site_id)
-        return model.predict_proba(torch.from_numpy(x_test)).numpy()
+    def _logits(self, model: TabularMLP, preprocessor: FeaturePreprocessor, rows: pd.DataFrame) -> np.ndarray:
+        x, _ = preprocessor.transform(rows, self.site_id)
+        model.eval()
+        with torch.no_grad():
+            return model(torch.from_numpy(x)).numpy()
 
-    def evaluate(self, model: TabularMLP, round_num: int, preprocessor=None, threshold: Optional[float] = None) -> dict:
-        probs = self._test_scores(model, preprocessor or self.preprocessor)
-        y = self.test_df["label"].to_numpy()
+    def _test_scores(self, model: TabularMLP, preprocessor: FeaturePreprocessor, calibration=None) -> np.ndarray:
+        return calib.apply(self._logits(model, preprocessor, self.test_df), calibration)
+
+    def calibration_sums(self, stage: str, model: TabularMLP, calibration: dict) -> dict:
+        """Sums over this site's validation patients (never its training or test patients)."""
+        logits = self._logits(model, self.preprocessor, self.val_df)
+        y = self.val_df["label"].to_numpy()
+        if stage == "newton":
+            sums = calib.newton_sums(logits, y, calibration)
+        else:
+            sums = calib.threshold_counts(calib.apply(logits, calibration)[:, 1], y)
+        return self.send({"kind": "calibration_sums", "site_id": self.site_id, "stage": stage, "sums": sums})
+
+    def evaluate(self, model: TabularMLP, round_num: int, preprocessor=None, threshold: Optional[float] = None,
+                 calibration: Optional[dict] = None, split: str = "test") -> dict:
+        """Metrics on the test patients, or on the validation patients (used to compare settings)."""
+        rows = self.test_df if split == "test" else self.val_df
+        probs = calib.apply(self._logits(model, preprocessor or self.preprocessor, rows), calibration)
+        y = rows["label"].to_numpy()
         payload = {"kind": "evaluation", "site_id": self.site_id, "round": round_num}
         if self.task == "progression":
             payload["metrics"] = progression_metrics(y, probs[:, 1])
+            if calibration is not None:
+                payload["metrics"]["brier"] = calib.brier_score(y, probs[:, 1])
+                payload["metrics"]["ece"] = calib.expected_calibration_error(y, probs[:, 1])
             if threshold is not None:
+                predicted = (probs[:, 1] >= threshold).astype(int)
+                if 0 < y.sum() < len(y):
+                    payload["metrics"]["recall_at_threshold"] = float(predicted[y == 1].mean())
+                    payload["metrics"]["specificity_at_threshold"] = float(1 - predicted[y == 0].mean())
                 payload["group_counts"] = group_recall_counts(
-                    y, (probs[:, 1] >= threshold).astype(int),
-                    self.test_df["education_years"].to_numpy(float), self.test_df["sex"].to_numpy(float),
+                    y, predicted, rows["education_years"].to_numpy(float), rows["sex"].to_numpy(float),
                 )
         else:
             payload["metrics"] = staging_metrics(y, probs)
@@ -224,26 +276,22 @@ class SiteNode:
 
     def _gradients(self, model: TabularMLP, batch: torch.Tensor, cfg: FederationConfig, generator: torch.Generator):
         x, y = self.x_train[batch], self.y_train[batch]
-        params = [p for _, p in model.named_parameters()]
-        names = [k for k, _ in model.named_parameters()]
-        per_sample_loss = F.cross_entropy(model(x), y, reduction="none") * self.class_weights[y]
+        weights = self.class_weights[y]
         if not cfg.dp_enabled:
-            grads = torch.autograd.grad(per_sample_loss.mean(), params)
-            return dict(zip(names, grads)), per_sample_loss.mean().item()
+            names, params = zip(*model.named_parameters())
+            loss = (F.cross_entropy(model(x), y, reduction="none") * weights).mean()
+            return dict(zip(names, torch.autograd.grad(loss, params))), loss.item()
 
         # DP-SGD: clip each patient's gradient to clip_norm, sum, add Gaussian noise.
-        summed = [torch.zeros_like(p) for p in params]
-        for i in range(len(batch)):
-            sample_grads = torch.autograd.grad(per_sample_loss[i], params, retain_graph=i < len(batch) - 1)
-            norm = torch.sqrt(sum((g ** 2).sum() for g in sample_grads))
-            scale = min(1.0, cfg.clip_norm / (float(norm) + 1e-12))
-            for acc, g in zip(summed, sample_grads):
-                acc += g * scale
-        noisy = [
-            (acc + torch.randn(acc.shape, generator=generator) * cfg.noise_multiplier * cfg.clip_norm) / len(batch)
-            for acc in summed
-        ]
-        return dict(zip(names, noisy)), per_sample_loss.mean().item()
+        sample_grads, losses = per_sample_gradients(model, x, y, weights)
+        flat = torch.cat([g.reshape(len(batch), -1) for g in sample_grads.values()], dim=1)
+        scale = torch.clamp(cfg.clip_norm / (flat.norm(dim=1) + 1e-12), max=1.0)
+        noisy = {
+            name: ((g * scale.view(-1, *[1] * (g.dim() - 1))).sum(dim=0)
+                   + torch.randn(g.shape[1:], generator=generator) * cfg.noise_multiplier * cfg.clip_norm) / len(batch)
+            for name, g in sample_grads.items()
+        }
+        return noisy, losses.mean().item()
 
     def epsilon(self, cfg: FederationConfig) -> float:
         if not cfg.dp_enabled:
@@ -262,7 +310,19 @@ def fit_preprocessor(nodes: List[SiteNode]) -> FeaturePreprocessor:
     preprocessor = FeaturePreprocessor(beta, site_params, pooled_std)
     moments = {n.site_id: n.harmonisation_sums("moments", preprocessor=preprocessor)["sums"] for n in nodes}
     preprocessor.means, preprocessor.stds = pooled_moments(moments)
+    preprocessor.missing_rates = pooled_missing_rates(moments)
     return preprocessor
+
+
+def fit_calibration(nodes: List[SiteNode], model: TabularMLP, task: str, max_steps: int = 25) -> dict:
+    """Newton's method on the pooled validation log-likelihood, from per-site sums."""
+    calibration = calib.identity(task)
+    for _ in range(max_steps):
+        sums = [n.calibration_sums("newton", model, calibration)["sums"] for n in nodes]
+        calibration, step = calib.newton_step(calibration, sums)
+        if step < 1e-6:
+            break
+    return calibration
 
 
 def aggregate(global_model: TabularMLP, updates: List[dict], server_control, algorithm: str, num_sites: int) -> None:
@@ -273,6 +333,16 @@ def aggregate(global_model: TabularMLP, updates: List[dict], server_control, alg
             p += sum(torch.from_numpy(np.asarray(u["delta_weights"][name])) * (u["num_samples"] / total) for u in updates)
             if algorithm == "scaffold":
                 server_control[name] += sum(torch.from_numpy(np.asarray(u["delta_control"][name])) for u in updates) / num_sites
+
+
+def _pooled_rates(evals: List[dict]) -> Dict[str, Optional[float]]:
+    """Consortium recall and specificity at the threshold: weighted by each site's converters / non-converters."""
+    rates = {}
+    for metric, count in (("recall_at_threshold", lambda m: m["positives"]), ("specificity_at_threshold", lambda m: m["n"] - m["positives"])):
+        pairs = [(e["metrics"][metric], count(e["metrics"])) for e in evals if metric in e["metrics"]]
+        total = sum(c for _, c in pairs)
+        rates[metric] = float(sum(v * c for v, c in pairs) / total) if total else None
+    return rates
 
 
 def _weighted(evals: List[dict], metric: str) -> Optional[float]:
@@ -318,6 +388,14 @@ def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, rec
     return model, history
 
 
+def _consortium(evals: List[dict], task: str) -> dict:
+    if task != "progression":
+        return {m: _weighted(evals, m) for m in ("balanced_accuracy", "macro_f1")}
+    summary = {m: _weighted(evals, m) for m in ("pr_auc", "roc_auc", "recall_at_spec70", "brier", "ece")}
+    summary.update(_pooled_rates(evals))
+    return summary
+
+
 def _fairness(evals: List[dict]) -> dict:
     totals: Dict[str, Dict[str, float]] = {}
     for e in evals:
@@ -355,17 +433,19 @@ def run_federation(
         return FederationOutcome(report={"status": "cancelled", "rounds": history}, model=model, nodes=nodes)
     metric = HEADLINE_METRIC[cfg.task]
 
-    final_evals = [node.evaluate(model, cfg.rounds) for node in nodes]
+    calibration = fit_calibration(nodes, model, cfg.task)
     threshold = 0.5
-    fairness = None
     if cfg.task == "progression":
-        threshold = _weighted(final_evals, "threshold_at_spec70") or 0.5
-        fairness = _fairness([node.evaluate(model, cfg.rounds, threshold=threshold) for node in nodes])
+        threshold = calib.choose_threshold([n.calibration_sums("threshold", model, calibration)["sums"] for n in nodes])
+    final_evals = [node.evaluate(model, cfg.rounds, threshold=threshold if cfg.task == "progression" else None,
+                                 calibration=calibration) for node in nodes]
+    fairness = _fairness(final_evals) if cfg.task == "progression" else None
+    val_evals = [node.evaluate(model, cfg.rounds, calibration=calibration, split="val") for node in nodes]
 
     epsilons = {node.site_id: node.epsilon(cfg) for node in nodes}
     worst_epsilon = max(epsilons.values())
     sites = {
-        node.site_id: {"num_train": len(node.train_df), "num_test": len(node.test_df), **e["metrics"],
+        node.site_id: {"num_train": len(node.train_df), "num_val": len(node.val_df), "num_test": len(node.test_df), **e["metrics"],
                         "epsilon": round(epsilons[node.site_id], 3) if cfg.dp_enabled else None}
         for node, e in zip(nodes, final_evals)
     }
@@ -387,8 +467,10 @@ def run_federation(
         "config": asdict(cfg),
         "rounds": history,
         "sites": sites,
-        "consortium": {metric: _weighted(final_evals, metric), "recall_at_spec70": _weighted(final_evals, "recall_at_spec70")},
+        "consortium": _consortium(final_evals, cfg.task),
+        "validation": {k: v for k, v in _consortium(val_evals, cfg.task).items() if k in ("pr_auc", "roc_auc", "balanced_accuracy", "macro_f1")},
         "decision_threshold": threshold,
+        "calibration": calibration,
         "fairness": fairness,
         "gate": gate,
         "egress": {n.site_id: {"payloads_sent": len(n.outbox), "blocked": n.blocked} for n in nodes},
@@ -399,6 +481,7 @@ def run_federation(
             model=model,
             preprocessor=preprocessor,
             decision_threshold=threshold,
+            calibration=calibration,
             metrics={"consortium": result["consortium"], "sites": sites, "fairness": fairness},
             training={k: v for k, v in asdict(cfg).items() if k not in ("gate_tolerance", "max_epsilon")},
             gate=gate,

@@ -85,38 +85,43 @@ progression model is trained on MCI subjects with a known 24-month outcome. The 
 
 ### 5.3 Federated training
 
-Each round the server sends the global weights. Each site runs local SGD (learning rate 0.1,
-batch 16, one local epoch) and returns the weight change, its sample count and aggregate
-metrics. The server applies the sample-weighted average of the changes.
+Each site splits its labelled patients 65 / 15 / 20 % into training, validation and test.
+Each round the server sends the global weights. Each site runs local SGD on its training
+patients (learning rate 0.05, batch 16, one local epoch) and returns the weight change, its
+sample count and aggregate metrics. The server applies the sample-weighted average of the
+changes.
 
-* **SCAFFOLD** (default): the local gradient is corrected by `c - c_i`. The site control variate
+* **FedAvg** (default): plain averaging.
+* **SCAFFOLD:** the local gradient is corrected by `c - c_i`. The site control variate
   is updated as `c_i+ = c_i - c + (w - y_i) / (K * lr)`, the server's as `c <- c + mean(delta c_i)`.
 * **FedProx:** adds `mu (y - w)` to the local gradient (mu = 0.01).
-* **FedAvg:** plain averaging.
 
-With zero control variates SCAFFOLD's first round equals FedAvg exactly, and a test checks this.
+The PRD chose SCAFFOLD; FedAvg became the default because the three tie on ADNI (section 7.2)
+and FedAvg is the simplest. With zero control variates SCAFFOLD's first round equals FedAvg exactly, and a test checks this.
 
 ### 5.4 Differential privacy (FR-18)
 
-During local training each patient's gradient is clipped to norm 1.0. The clipped gradients are
-summed, Gaussian noise with standard deviation 1.8 is added, and the sum is divided by the batch
-size. Epsilon for each site is computed from the Renyi-DP bound of the sampled Gaussian mechanism
+During local training each patient's gradient is clipped to norm 2.0. The clipped gradients are
+summed, Gaussian noise with standard deviation 1.8 times the clip norm is added, and the sum is
+divided by the batch size. Per-patient gradients are computed in one vectorised pass
+(`torch.func.vmap`). Epsilon for each site is computed from the Renyi-DP bound of the sampled Gaussian mechanism
 over integer orders 2-128, at delta = 1e-5. The bound assumes Poisson sampling, while training
-uses shuffled batches. With the defaults, epsilon is 2.2 (Hospital A), 2.8 (B) and 4.2 (C). The
-smallest site spends the most budget because its sampling rate is highest.
+uses shuffled batches. With the defaults the largest site epsilon is 4.57 on ADNI and 4.89 on
+the synthetic cohort. The smallest site spends the most budget because its sampling rate is
+highest. The settings were tuned on validation patients within epsilon <= 5 (section 7.2).
 
 ### 5.5 Egress guard (FR-17)
 
 Every payload a site sends is checked against an allow-list before it is handed over: known
 keys only; arrays exactly the shape of the model; finite numbers; metric names from a fixed list;
-harmonisation sums of fixed shape; no strings except the site identifier. Anything else raises an
+harmonisation and calibration sums of fixed shape; no strings except the site identifier. Anything else raises an
 error, is counted as blocked and is written to the audit log. A test puts canary identifiers into
 all three cohorts, runs a federation and searches the recorded traffic. None is found.
 
 ### 5.6 Release gate and registry (FR-03, FR-25)
 
-A finished run produces a JSON artefact: weights, preprocessing parameters, decision threshold
-and SHAP reference. Its SHA-256 and an HMAC signature are stored in the registry index. The
+A finished run produces a JSON artefact: weights, preprocessing parameters, calibration,
+decision threshold and SHAP reference. Its SHA-256 and an HMAC signature are stored in the registry index. The
 version is *released* only if no site's held-out score falls more than 0.02 below the active
 version's and every site's epsilon is at most 5; otherwise it is *rejected*. A site
 administrator must activate a released version before it is used, and can roll back to any
@@ -125,16 +130,20 @@ earlier released version. A modified or wrongly signed artefact is refused on lo
 ### 5.7 Explanation (FR-09, FR-10)
 
 Each of the 19 clinical features is a Shapley player. Removing a feature means giving it the
-reference (consortium-average) inputs. Shapley values are estimated from 128 sampled orderings
+reference inputs of the consortium-average patient: values at the consortium mean and each
+missing-value flag at the consortium's missing rate, so a test that is never done gets no credit
+or blame. Shapley values are estimated from 128 sampled orderings
 in antithetic pairs with a fixed seed, so identical input gives an identical explanation. The
 values always sum to the difference between the patient's probability and the average patient's.
 The plain-language summary names the measurements that moved the estimate in the direction it
 went, then those that pulled the other way. If the explanation cannot be computed or does not add
 up, no result is shown or stored.
 
-The **decision threshold** is the sample-weighted mean of the thresholds that give specificity
-0.70 at each site. **Confidence** is the distance of the probability from the threshold, scaled
-to 0-1.
+**Calibration** (Platt scaling for progression, temperature scaling for staging) is fitted by
+Newton's method from each site's validation-loss gradient and Hessian. The **decision threshold**
+is the lowest calibrated probability whose pooled validation specificity is at least 0.70,
+computed from per-threshold counts. Test patients are used for neither. **Confidence** is the
+distance of the probability from the threshold, scaled to 0-1.
 
 ## 6. System design
 
@@ -147,45 +156,95 @@ to 0-1.
 * **Audit log:** each row stores the previous row's hash, and a verification endpoint recomputes
   the chain.
 
-## 7. Results (synthetic cohort)
+## 7. Results
 
-Progression task, 10 rounds, 5 seeds (the seed also changes the train/test split), mean +/- std
-of held-out PR-AUC. The bracket gives the gain over the same site training alone, in points.
+### 7.1 Synthetic cohort
 
-With DP-SGD (noise 1.8, epsilon at most 4.2):
+Progression task, default settings, 10 seeds (10-19; the seed also changes the splits), mean
++/- std of PR-AUC on test patients (`python -m scripts.compare_aggregation --seeds 10
+--first-seed 10`). The bracket gives the gain over the same site training alone, in points.
 
-| | Consortium | Hospital A | Hospital B | Hospital C |
-|---|---|---|---|---|
-| FedAvg | 0.698 +/- 0.057 | 0.695 (-0.8) | 0.710 (+1.6) | 0.684 (+11.2) |
-| FedProx | 0.698 +/- 0.057 | 0.695 (-0.8) | 0.709 (+1.5) | 0.683 (+11.1) |
-| SCAFFOLD | 0.691 +/- 0.053 | 0.708 (+0.5) | 0.699 (+0.5) | 0.622 (+5.0) |
+| | DP-SGD (epsilon <= 4.89) | Hospital A | Hospital B | Hospital C | No DP |
+|---|---|---|---|---|---|
+| FedAvg | 0.700 +/- 0.050 | 0.713 (+2.3) | 0.703 (+3.9) | 0.652 (+8.0) | 0.712 +/- 0.046 |
+| FedProx | 0.700 +/- 0.049 | 0.713 (+2.2) | 0.705 (+4.0) | 0.652 (+8.0) | 0.712 +/- 0.046 |
+| SCAFFOLD | 0.684 +/- 0.039 | 0.706 (+1.6) | 0.680 (+1.6) | 0.622 (+5.0) | 0.716 +/- 0.037 |
 
-Without DP:
+With DP, SCAFFOLD is slightly worse than FedAvg here (paired p = 0.010); without DP they tie.
+After harmonisation there is little client drift left to correct, which is the PRD's own
+finding. The smallest site benefits most from federation. These numbers say nothing about real
+patients.
 
-| | Consortium | Hospital A | Hospital B | Hospital C |
-|---|---|---|---|---|
-| FedAvg | 0.720 +/- 0.038 | 0.713 (+0.8) | 0.775 (+3.6) | 0.620 (+3.1) |
-| FedProx | 0.721 +/- 0.038 | 0.714 (+0.9) | 0.776 (+3.8) | 0.620 (+3.1) |
-| SCAFFOLD | 0.716 +/- 0.034 | 0.703 (-0.2) | 0.773 (+3.4) | 0.632 (+4.2) |
+### 7.2 ADNI baseline cohort
 
-Reading:
+Built with `python -m scripts.build_adni_cohort` from the ADNIMERGE2 tables (download of
+2 Oct 2026): one baseline row per participant, 2,957 participants from 73 ADNI sites. Whole
+ADNI sites are grouped into the three nodes (1,478 / 986 / 493 participants from 30 / 26 / 17
+sites). Definitions are in `ml/data/adni.py`.
 
-* The three aggregation methods are within one standard deviation of each other. After
-  harmonisation there is little client drift left to correct, which is the PRD's own finding
-  (section 5.7). We keep SCAFFOLD as the default because the PRD chose it, but on this data it
-  gives no measurable gain.
-* DP-SGD costs about 2-3 PR-AUC points at epsilon <= 4.2.
-* The smallest site benefits most from federation.
-* In the default run, recall on converters by education band was 72 %, 75 % and 80 %, a gap of
-  7.8 points (target <= 10). With about 20 converters per band this estimate is noisy.
-* The PRD targets PR-AUC >= 0.70 and recall >= 0.80 at specificity 0.70. The first is met
-  without DP and narrowly missed with DP. The second is not met (about 0.73). Neither result says
-  anything about real patients.
+| ADNI phase | CN | MCI | AD | MCI converted by 24 m | MCI stable at 24 m | MCI, follow-up < 24 m |
+|---|---|---|---|---|---|---|
+| ADNI1 | 229 | 397 | 193 | 141 | 197 | 59 |
+| ADNIGO | 1 | 128 | 0 | 7 | 104 | 17 |
+| ADNI2 | 293 | 341 | 148 | 70 | 218 | 53 |
+| ADNI3 | 378 | 242 | 73 | 18 | 146 | 78 |
+| ADNI4 | 302 | 184 | 48 | 13 | 15 | 156 |
+| **Total** | **1,203** | **1,292** | **462** | **249** | **680** | **363** |
+
+The progression task uses the 929 MCI participants with a 24-month outcome (26.8 % converters,
+so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 29 % (scored from its items
+where ADNI left the total empty), CSF 46 %, MRI volumes 35 %, plasma p-tau217 100 % (not in
+the extracted tables).
+
+Each site splits its labelled patients 65 / 15 / 20 % into training, validation and test.
+Default settings, 10 fresh seeds (10-19), test patients only (`python -m
+scripts.compare_aggregation --data sites --seeds 10 --first-seed 10`). Brackets: gain over the
+same node training alone, in points.
+
+| Progression, PR-AUC | DP-SGD (epsilon <= 4.57) | Hospital A | Hospital B | Hospital C | No DP |
+|---|---|---|---|---|---|
+| **FedAvg (default)** | **0.700 +/- 0.047** | 0.704 (+1.6) | 0.678 (+9.6) | 0.739 (+12.6) | 0.726 +/- 0.056 |
+| FedProx | 0.700 +/- 0.048 | 0.704 (+1.7) | 0.678 (+9.6) | 0.739 (+12.6) | 0.725 +/- 0.056 |
+| SCAFFOLD | 0.694 +/- 0.064 | 0.688 (+0.0) | 0.672 (+9.0) | 0.764 (+15.2) | 0.726 +/- 0.057 |
+
+At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.70
+on test patients with DP (0.86 / 0.69 without). Staging (CN / MCI / AD, 5 seeds): balanced
+accuracy 0.802 +/- 0.017 with DP (epsilon <= 2.36) and 0.841 +/- 0.010 without; SCAFFOLD ties
+FedAvg there too.
+
+**How the defaults were chosen.** `python -m scripts.tune_dp --data sites` tried 96
+combinations of algorithm, batch size, learning rate and clip norm, then rounds and local
+epochs for the best of them, each with the smallest noise that keeps every site's epsilon <= 5,
+ranked by validation PR-AUC over 5 seeds. On 10 fresh seeds the chosen setting (FedAvg, learning
+rate 0.05, clip 2.0) beat the earlier default (SCAFFOLD, 0.1, clip 1.0) by +0.013 PR-AUC (better
+in 8 of 10 seeds, Wilcoxon p = 0.014) at the same noise 1.8 and epsilon 4.57, cutting the cost
+of DP from 4.0 to 2.7 points. More rounds or local epochs did not help: under a fixed budget
+they need more noise. FedAvg, FedProx and SCAFFOLD were indistinguishable on ADNI in every
+paired comparison (p >= 0.25); FedAvg is the default because it is the simplest and sends the
+least.
+
+**Calibration.** With DP the raw probabilities were already close to observed rates. Without
+DP the model overstated risk (mean estimate 40 % against 27 % observed; calibration error
+0.138), and Platt scaling fitted on validation patients brought the error to 0.056.
+
+**Explanations** (`python -m scripts.explain_global --data sites`, 5 seeds, 935 test patients):
+the largest contributions come from ADAS-Cog 13, RAVLT immediate recall, FAQ, entorhinal volume
+and APOE e4, and all 14 measurements with a clear effect push the estimate in the direction the
+literature expects (for example a smaller hippocampus raises the risk). Under DP the order of
+the measurements varies between training runs (mean rank correlation 0.57; 0.77 without DP):
+the leading factors are stable, the order of the minor ones is not. The check found and fixed
+two problems: plasma p-tau217, never measured in ADNI, was blamed in every explanation because
+the SHAP reference treated every test as measured; and MoCA pointed the wrong way while ADNI's
+empty MoCA totals were ignored (now scored from the items: labelled MCI patients with a MoCA
+went from 17 % to 62 %).
+
+The education fairness gap cannot be judged on ADNI: participants are highly educated and the
+"< 12 years" band holds about one converter per test split.
 
 ## 8. Testing
 
-* 108 automated tests pass (`python -m pytest tests`): 37 for the structured pipeline and the
-  clinical API, and 71 from the earlier research track.
+* 128 automated tests pass (`python -m pytest tests`): 57 for the structured pipeline, the ADNI
+  builder, calibration and the clinical API, and 71 from the earlier research track.
 * The frontend typechecks and builds.
 * A browser walk-through (`scripts/ui_smoke_test.py`) covers: train both tasks, activate, assess
   a patient, review, export the report, preview a what-if, check that clinicians cannot start
@@ -193,11 +252,13 @@ Reading:
 
 ## 9. Limitations
 
-* Synthetic data only. ADNI access is pending.
+* ADNI is one study split by site, not independent hospitals; baseline features only; plasma
+  p-tau217 absent; FreeSurfer calibration is done before the federation, not inside it.
 * All hospitals run in one process, so the trust boundary is enforced in code, not by a network.
   There is no Flower, TLS, encryption at rest or secure aggregation.
-* Threshold and recall-at-specificity are chosen on the reported test split, which is optimistic.
-  Probabilities are not calibrated.
+* The threshold and calibration are fitted on 15 % of each site's patients, so the specificity
+  reached on new patients varies around 0.70 (0.59 to 0.76 across seeds on ADNI).
+* Under DP, explanations vary between training runs (rank correlation 0.57 across seeds).
 * Harmonisation has no empirical-Bayes step. A site the model has never seen is not harmonised.
 * Local accounts without multi-factor login.
 * The patient application and health assistant (PRD phases 8 and 11) are not started.

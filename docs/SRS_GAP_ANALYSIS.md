@@ -74,7 +74,7 @@ completed work.
 | FR-20 | Governance dashboard incl. fairness gap | None | Missing | Per-site metrics + recall gap by education/sex in run reports |
 | FR-21 | Repeat assessments over time | None | Missing | Visits per patient, trend of key scores |
 | FR-22 | Counterfactual queries (P2) | None | Missing | "Edit values and re-assess" only |
-| FR-23 | Base model v0 on ADNI | Real-ADNI scripts exist (3D pipeline) | Partial | v0 = first federated run on the synthetic cohort; ADNI needs data access |
+| FR-23 | Base model v0 on ADNI | Real-ADNI scripts exist (3D pipeline) | Partial | `scripts/build_adni_cohort.py` builds the three nodes from ADNIMERGE2 (2,957 participants, 73 sites); results in README section 7 |
 | FR-24 | Scheduled hospital loop | Manual jobs | Partial | Manual "start round set"; no scheduler |
 | FR-25 | Release gate (per-site PR-AUC, ε) | None | Missing | Gate on per-site PR-AUC drop and ε ≤ 5 |
 | FR-26..31 | Patient health assistant (LLM, SOS, medicines, Hindi) | None | Missing | Not planned in this pass |
@@ -103,7 +103,7 @@ implemented.
 
 | ID | SRS requirement | Existing implementation (before) | Status now | Change made | Evidence |
 |---|---|---|---|---|---|
-| FR-01 | Rounds across 3+ sites, SCAFFOLD; FedAvg, FedProx, FedNova baselines | FedAvg, 3-5 clients | Partial | SCAFFOLD (option II control variates), FedProx and FedAvg in one module; no Flower, no FedNova | `ml/federated/federation.py`; `test_scaffold_equals_fedavg_in_round_one`; `scripts/compare_aggregation.py` |
+| FR-01 | Rounds across 3+ sites, SCAFFOLD; FedAvg, FedProx, FedNova baselines | FedAvg, 3-5 clients | Partial | SCAFFOLD (option II control variates), FedProx and FedAvg in one module; FedAvg is the default because the three tie on ADNI in paired tests (README section 7); no Flower, no FedNova | `ml/federated/federation.py`; `test_scaffold_equals_fedavg_in_round_one`; `scripts/compare_aggregation.py` |
 | FR-02 | Train locally, send only weights, count, metrics | Full state dicts returned | Done | Sites send `delta_w`, `delta_c`, `n`, loss, step count | `test_sites_only_send_deltas_counts_and_metrics` |
 | FR-03 | Versioned, checksummed, signed; explicit activation; roll back | `.pt` checkpoints | Done | JSON artefacts, SHA-256 + HMAC-SHA256, activate / roll back; shared-key signature, not PKI | `ml/model_registry.py`; `test_activation_and_rollback`, `test_tampered_artefact_is_refused` |
 | FR-04 | Assessment on the node | API inference | Done | Inference uses the locally stored, verified artefact; no call to the server | `clinical_service.run_assessment` |
@@ -111,21 +111,21 @@ implemented.
 | FR-06 | PRD 4.3 parameters with units | 7 features | Done | 20 parameters (19 model inputs + ICV) with units and accepted ranges; range validation on entry. Trail Making, GFAP, NfL and middle temporal/fusiform volumes are not included | `ml/data/cohort.py`; `test_out_of_range_values_are_rejected` |
 | FR-07 | ICV adjustment + site harmonisation, frozen in artefact | None | Done | ICV adjustment; ComBat-style location/scale with age and sex kept, fitted from sums (no empirical-Bayes step) | `ml/data/preprocessing.py`; `test_harmonisation_removes_site_offset` |
 | FR-08 | Partial inputs, flag missing, refuse beyond threshold | Median imputation | Done | Missing flags as model inputs; required fields; refusal above 50 % missing | `test_missing_data_rules`, `test_too_much_missing_data_is_refused` |
-| FR-09 | Ranked signed SHAP + plain-language summary | Occlusion labelled SHAP | Done | Shapley values by sampled orderings on the probability scale, grouped per feature; template summary | `ml/explainability/shapley.py`; `test_shapley_matches_closed_form_for_linear_model` |
+| FR-09 | Ranked signed SHAP + plain-language summary | Occlusion labelled SHAP | Done | Shapley values by sampled orderings on the calibrated probability scale, grouped per feature, against the consortium-average patient (missing rates included); template summary; global direction and stability check on ADNI | `ml/explainability/shapley.py`; `scripts/explain_global.py`; `test_shapley_matches_closed_form_for_linear_model`, `test_a_measurement_nobody_has_gets_no_credit` |
 | FR-10 | No unexplained result | Not enforced | Done | Result withheld if SHAP fails or does not add up; nothing stored | `test_no_result_without_explanation` |
 | FR-11 | Two-pane clinician screen | Single diagnosis form | Done | Explanation left, patient values right | `frontend/src/pages/PatientWorkspace.tsx` |
 | FR-12 | Agree / uncertain / disagree | None | Done | Stored per assessment with note, user and time | `test_full_assessment_workflow` |
-| FR-13 | Report: assessment, confidence, explanation, model version, advisory | None | Done | HTML report download | `clinical_service.render_report` |
+| FR-13 | Report: assessment, confidence, explanation, model version, advisory | None | Done | HTML report download; probabilities calibrated on validation patients (Platt / temperature scaling fitted from site sums), threshold chosen on validation patients | `clinical_service.render_report`; `ml/evaluation/calibration.py`; `tests/test_calibration.py` |
 | FR-14 | Document upload, OCR, confirmation, deletion | None | Missing | Patient app not built | - |
 | FR-15 | Patient app never shows risk | No patient app | Missing | Patient app not built; the clinician UI is the only interface | - |
 | FR-16 | Identical input, identical output at any node | Not tested | Done | Deterministic preprocessing, eval-mode MLP, seeded SHAP | `test_same_input_same_answer_at_two_nodes` |
 | FR-17 | Outbound allow-list, reject locally | Server-side shape check | Done | Guard runs site-side before a payload is "sent"; blocked payloads counted and audited | `ml/federated/egress.py`; `test_egress_guard.py` |
-| FR-18 | DP-SGD, report the budget | Update noise, ad-hoc epsilon | Deviation | Own per-sample clipping + RDP accountant instead of Opacus; epsilon per site in every run | `SiteNode._gradients`, `dp_sgd_epsilon`; `test_epsilon_accountant_behaves` |
+| FR-18 | DP-SGD, report the budget | Update noise, ad-hoc epsilon | Deviation | Own per-sample clipping (vectorised with `torch.func`) + RDP accountant instead of Opacus; epsilon per site in every run; settings tuned on validation patients within epsilon <= 5 | `SiteNode._gradients`, `dp_sgd_epsilon`, `scripts/tune_dp.py`; `test_epsilon_accountant_behaves`, `test_per_sample_gradients_match_one_backward_pass_per_patient` |
 | FR-19 | Append-only, tamper-evident log of data access and federated events | Redacting text log | Done | Hash-chained `audit_log` table: sign-ins, patient views, visits, assessments, feedback, exports, training, activation | `backend/app/core/audit.py`; `test_audit_chain_detects_tampering` |
 | FR-20 | Consortium dashboard: accuracy, privacy, explainability, fairness by age, sex, education | None | Partial | Each run reports per-site metrics, epsilon and recall by education band and sex; no age bands, no explainability score, no separate dashboard | `RunReport.tsx`, `Reports.tsx` |
 | FR-21 | Repeat assessments, change over time | None | Done | Visits per patient; trend table of key scores and p(convert) | `PatientWorkspace.tsx` |
 | FR-22 | Counterfactual query (P2) | None | Done | `what-if` endpoint re-runs edited values without saving | `test_what_if_does_not_store` |
-| FR-23 | Base model v0 on ADNI across its sites | 3D ADNI scripts | Partial | First federated run on the synthetic three-site cohort acts as v1; ADNI access pending | - |
+| FR-23 | Base model v0 on ADNI across its sites | 3D ADNI scripts | Partial | ADNI baseline tables, whole ADNI sites grouped into three nodes (`ml/data/adni.py`); synthetic cohort stays the default | - |
 | FR-24 | Scheduled retraining loop | Manual jobs | Partial | Runs started from the UI; no scheduler | `consortium_service.py` |
 | FR-25 | Release gate: no site worse, epsilon within NFR-05, explicit activation | None | Done | Per-site comparison with the active version (tolerance 0.02) and epsilon <= 5; rejected versions cannot be activated | `release_gate`; `test_release_gate`, `test_rejected_version_cannot_be_activated` |
 | FR-26 to FR-30 | Patient health assistant | None | Missing | Not started (PRD phase 11) | - |
@@ -134,7 +134,7 @@ implemented.
 | NFR-02 | One round, three nodes < 10 min | - | Done | Under 1 s per round in-process | - |
 | NFR-05 | Epsilon <= 5, delta = 1e-5 | - | Done | Enforced by the release gate; defaults give 2.2 to 4.2 | run reports |
 | NFR-06, NFR-07 | Access revocation; AES-256 / TLS 1.3 | - | Missing | Sessions expire after 8 h and accounts can be deactivated in the DB; no encryption at rest or TLS | - |
-| NFR-09 | >= 70 % test coverage | - | Partial | 37 new tests covering every new module; coverage not measured (no coverage tool in requirements) | `tests/` |
+| NFR-09 | >= 70 % test coverage | - | Partial | 57 new tests covering every new module; coverage not measured (no coverage tool in requirements) | `tests/` |
 | NFR-10 | No GPU needed | - | Done | Runs on CPU | - |
 | NFR-11 to NFR-14 | Assistant performance and safety | - | Missing | No assistant | - |
 

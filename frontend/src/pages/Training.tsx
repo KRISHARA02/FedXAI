@@ -8,15 +8,15 @@ import type { Page } from '../App';
 
 const DEFAULTS: RunConfig = {
   task: 'progression',
-  algorithm: 'scaffold',
+  algorithm: 'fedavg',
   site_ids: [],
   rounds: 10,
   local_epochs: 1,
   batch_size: 16,
-  learning_rate: 0.1,
+  learning_rate: 0.05,
   dp_enabled: true,
   noise_multiplier: 1.8,
-  clip_norm: 1.0,
+  clip_norm: 2.0,
   seed: 42,
 };
 
@@ -86,9 +86,9 @@ export const TrainingPage: React.FC<{ isAdmin: boolean; onNavigate: (page: Page)
             </label>
             <label className="field">Aggregation
               <select className="input" value={config.algorithm} onChange={(e) => set('algorithm', e.target.value as RunConfig['algorithm'])}>
-                <option value="scaffold">SCAFFOLD (default)</option>
-                <option value="fedavg">FedAvg (baseline)</option>
-                <option value="fedprox">FedProx (baseline)</option>
+                <option value="fedavg">FedAvg (default)</option>
+                <option value="scaffold">SCAFFOLD (PRD design; same accuracy here)</option>
+                <option value="fedprox">FedProx (same accuracy here)</option>
               </select>
             </label>
             <label className="field">Rounds

@@ -23,6 +23,10 @@ export const RunReport: React.FC<{ run: Run; sites: Site[] }> = ({ run, sites })
   const names = Object.fromEntries(sites.map((s) => [s.site_id, s.name]));
   const metric = headlineMetric(run.config.task);
   const cfg = run.config;
+  // Runs from before validation-based thresholds only have the test-curve recall.
+  const atThreshold = run.consortium?.recall_at_threshold !== undefined;
+  const thresholdCell = (m: Record<string, number | null | undefined>) =>
+    atThreshold ? `${fmt(m.recall_at_threshold)} / ${fmt(m.specificity_at_threshold)}` : fmt(m.recall_at_spec70);
 
   return (
     <div className="stack">
@@ -39,8 +43,9 @@ export const RunReport: React.FC<{ run: Run; sites: Site[] }> = ({ run, sites })
         <table className="table">
           <thead>
             <tr>
-              <th>Site</th><th className="num">Train / test</th><th className="num">{METRIC_LABELS[metric]}</th>
-              {cfg.task === 'progression' && <th className="num">Recall @ spec. 0.70</th>}
+              <th>Site</th><th className="num">{atThreshold ? 'Train / val. / test' : 'Train / test'}</th>
+              <th className="num">{METRIC_LABELS[metric]}</th>
+              {cfg.task === 'progression' && <th className="num">{atThreshold ? 'Recall / spec. at threshold' : 'Recall @ spec. 0.70'}</th>}
               <th className="num">Trained alone</th><th className="num">Gain</th><th className="num">Epsilon</th>
             </tr>
           </thead>
@@ -52,9 +57,9 @@ export const RunReport: React.FC<{ run: Run; sites: Site[] }> = ({ run, sites })
               return (
                 <tr key={siteId}>
                   <td>{names[siteId] || siteId}</td>
-                  <td className="num">{m.num_train} / {m.num_test}</td>
+                  <td className="num">{m.num_train}{m.num_val !== undefined && <> / {m.num_val}</>} / {m.num_test}</td>
                   <td className="num">{fmt(federated)}</td>
-                  {cfg.task === 'progression' && <td className="num">{fmt(m.recall_at_spec70)}</td>}
+                  {cfg.task === 'progression' && <td className="num">{thresholdCell(m)}</td>}
                   <td className="num">{fmt(alone)}</td>
                   <td className="num" style={{ color: gain === null ? undefined : gain >= 0 ? '#34d399' : '#f87171' }}>
                     {gain === null ? '-' : `${gain >= 0 ? '+' : ''}${(gain * 100).toFixed(1)} pts`}
@@ -67,12 +72,24 @@ export const RunReport: React.FC<{ run: Run; sites: Site[] }> = ({ run, sites })
               <tr>
                 <td><strong>Consortium (sample-weighted)</strong></td><td />
                 <td className="num"><strong>{fmt(run.consortium[metric])}</strong></td>
-                {cfg.task === 'progression' && <td className="num">{fmt(run.consortium.recall_at_spec70)}</td>}
+                {cfg.task === 'progression' && <td className="num">{thresholdCell(run.consortium)}</td>}
                 <td colSpan={3} />
               </tr>
             )}
           </tbody>
         </table>
+      )}
+
+      {run.calibration && (
+        <p className="small secondary">
+          Probabilities are calibrated on each site's validation patients
+          ({run.calibration.method === 'platt' ? 'Platt scaling' : 'temperature scaling'}), never on its test patients.
+          {cfg.task === 'progression' && run.decision_threshold !== undefined && (
+            <> The threshold {pct(run.decision_threshold, 1)} is the lowest estimate that keeps specificity at 0.70 or more on
+            the validation patients; the test columns show what it achieves on new patients.
+            Brier score {fmt(run.consortium?.brier)}, calibration error {fmt(run.consortium?.ece)}.</>
+          )}
+        </p>
       )}
 
       {run.fairness && (

@@ -50,12 +50,21 @@ export const SitesPage: React.FC = () => {
       </div>
       <div className="card small secondary stack">
         <h2 style={{ color: 'var(--text)' }}>Why the sites differ</h2>
-        <p>
-          The synthetic cohorts are built to have the problems real hospitals have: different scanners bias brain volumes,
-          different referral patterns change the mix of diagnoses, education levels differ (which hides impairment on cognitive tests),
-          and biomarkers such as CSF are often not measured. Volumes are adjusted for head size and harmonised per site before training,
-          using only sums that each site shares.
-        </p>
+        {sites?.some((s) => s.dataset.startsWith('ADNI')) ? (
+          <p>
+            Each node holds the baseline records of whole ADNI sites, so the nodes differ the way real centres do: scanners and
+            FreeSurfer releases, the mix of diagnoses, and which participants had a lumbar puncture for CSF. Plasma p-tau217 is
+            not in the ADNI tables used here, so it is always missing. Volumes are put on one FreeSurfer scale, adjusted for head
+            size and harmonised per node before training, using only sums that each node shares.
+          </p>
+        ) : (
+          <p>
+            The synthetic cohorts are built to have the problems real hospitals have: different scanners bias brain volumes,
+            different referral patterns change the mix of diagnoses, education levels differ (which hides impairment on cognitive tests),
+            and biomarkers such as CSF are often not measured. Volumes are adjusted for head size and harmonised per site before training,
+            using only sums that each site shares.
+          </p>
+        )}
       </div>
     </div>
   );

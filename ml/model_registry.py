@@ -1,9 +1,10 @@
 """Model registry (FR-03, FR-25): versioned, checksummed and signed model artefacts.
 
 An artefact is one JSON file holding everything a node needs for inference:
-weights, the frozen preprocessing parameters, the decision threshold and the
-SHAP reference input. It holds no patient record - the reference input is the
-consortium average, which is all zeros after standardisation.
+weights, the frozen preprocessing parameters, the probability calibration, the
+decision threshold and the SHAP reference input. It holds no patient record - the reference input is the
+consortium average: standardised values of 0 and, for each missing-value flag, the share of
+records missing that feature.
 
 Integrity: the registry index stores each file's SHA-256 and an HMAC-SHA256 of
 that hash with the consortium signing key (FEDXAI_SIGNING_KEY). Loading a file
@@ -27,6 +28,7 @@ import numpy as np
 import torch
 
 from ml.data.preprocessing import FeaturePreprocessor
+from ml.evaluation import calibration as calib
 from ml.models.tabular_mlp import TabularMLP
 
 TASKS = {
@@ -54,6 +56,8 @@ class LoadedModel:
         self.task = artefact["task"]
         self.class_names = artefact["class_names"]
         self.threshold = float(artefact["decision_threshold"])
+        # Artefacts written before calibration existed have none: their probabilities are the raw softmax.
+        self.calibration = artefact.get("calibration")
         self.reference = np.asarray(artefact["reference_input"], dtype=np.float32)
         self.preprocessor = FeaturePreprocessor.from_dict(artefact["preprocessor"])
         spec = artefact["model"]
@@ -62,7 +66,10 @@ class LoadedModel:
         self.model.eval()
 
     def predict(self, inputs: np.ndarray) -> np.ndarray:
-        return self.model.predict_proba(torch.from_numpy(np.asarray(inputs, dtype=np.float32))).numpy()
+        """Calibrated class probabilities, one row per input."""
+        with torch.no_grad():
+            logits = self.model(torch.from_numpy(np.asarray(inputs, dtype=np.float32))).numpy()
+        return calib.apply(logits, self.calibration)
 
 
 class ModelRegistry:
@@ -115,6 +122,7 @@ class ModelRegistry:
         metrics: dict,
         training: dict,
         gate: dict,
+        calibration: Optional[dict] = None,
     ) -> dict:
         """Write a new artefact and add it to the index as released or rejected, per the gate."""
         with self._lock:
@@ -130,7 +138,8 @@ class ModelRegistry:
                 "state_dict": {k: v.detach().cpu().numpy().tolist() for k, v in model.state_dict().items()},
                 "preprocessor": preprocessor.to_dict(),
                 "decision_threshold": decision_threshold,
-                "reference_input": [0.0] * preprocessor.num_inputs,
+                "calibration": calibration,
+                "reference_input": preprocessor.reference_input().tolist(),
             }
             path = os.path.join(self.root, f"{version_id}.json")
             payload = json.dumps(artefact, sort_keys=True).encode()

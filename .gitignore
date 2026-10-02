@@ -65,3 +65,6 @@ data/fedxai_node.db
 data/sites/
 data/registry/
 data/runs/
+
+# Real ADNI tables (data use agreement; never commit)
+data/adni/

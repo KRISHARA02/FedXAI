@@ -15,15 +15,15 @@ RUN_ID = Path(..., pattern=r"^run-\d{8}-\d{6}(_\d+)?$")
 
 class RunIn(BaseModel):
     task: Literal["progression", "staging"] = "progression"
-    algorithm: Literal["scaffold", "fedavg", "fedprox"] = "scaffold"
+    algorithm: Literal["scaffold", "fedavg", "fedprox"] = "fedavg"
     site_ids: List[str] = Field(default_factory=lambda: ["hospital_a", "hospital_b", "hospital_c"], min_length=2)
     rounds: int = Field(default=10, ge=1, le=50)
     local_epochs: int = Field(default=1, ge=1, le=5)
     batch_size: int = Field(default=16, ge=4, le=128)
-    learning_rate: float = Field(default=0.1, gt=0, le=1)
+    learning_rate: float = Field(default=0.05, gt=0, le=1)
     dp_enabled: bool = True
     noise_multiplier: float = Field(default=1.8, ge=0.3, le=10)
-    clip_norm: float = Field(default=1.0, gt=0, le=10)
+    clip_norm: float = Field(default=2.0, gt=0, le=10)
     seed: Optional[int] = Field(default=42, ge=0)
 
 

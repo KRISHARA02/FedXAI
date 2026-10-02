@@ -110,9 +110,9 @@ def plain_language_summary(headline: str, confidence: float, contributions: List
         parts.append(f"Compared with the average patient in the consortium, the estimate is {direction} mainly because of "
                      f"{describe(drivers[:2])}.")
         if len(drivers) > 2:
-            parts.append(f"{describe(drivers[2:4])} contribute further.")
+            parts.append(f"{describe(drivers[2:4])} {'contributes' if len(drivers[2:4]) == 1 else 'contribute'} further.")
     if counter:
-        parts.append(f"{describe(counter[:2])} work in the other direction.")
+        parts.append(f"{describe(counter[:2])} {'works' if len(counter) == 1 else 'work'} in the other direction.")
     if not drivers and not counter:
         parts.append("No single measurement moves the estimate by more than one point.")
     return " ".join(parts)
