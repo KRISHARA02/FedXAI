@@ -17,6 +17,7 @@ import re
 import sys
 import tarfile
 import tempfile
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -58,11 +59,23 @@ def main(package: str, wanted: list) -> None:
             sys.exit(f"Not in the package: {', '.join(missing)}. Run without table names to list them.")
 
         out = package_path.parent / "adni_tables.zip"
+        skipped = []
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
             for w in wanted:
-                for name, table in pyreadr.read_r(str(files[lookup[w.lower()]])).items():
+                try:
+                    with warnings.catch_warnings():
+                        # Blank dates in the R files trigger a harmless NaN-to-date cast warning.
+                        warnings.simplefilter("ignore", RuntimeWarning)
+                        frames = pyreadr.read_r(str(files[lookup[w.lower()]]))
+                except pyreadr.custom_errors.LibrdataError as error:
+                    skipped.append(w)
+                    print(f"  {w}: skipped, could not be read ({error})")
+                    continue
+                for name, table in frames.items():
                     archive.writestr(f"{name}.csv", table.to_csv(index=False))
                     print(f"  {name}: {len(table)} rows x {table.shape[1]} columns")
+        if skipped:
+            print(f"Skipped {len(skipped)} unreadable table(s): {', '.join(skipped)}")
     print(f"Saved {out} ({out.stat().st_size / 1e6:.1f} MB). Upload this file.")
 
 
