@@ -74,7 +74,7 @@ completed work.
 | FR-20 | Governance dashboard incl. fairness gap | None | Missing | Per-site metrics + recall gap by education/sex in run reports |
 | FR-21 | Repeat assessments over time | None | Missing | Visits per patient, trend of key scores |
 | FR-22 | Counterfactual queries (P2) | None | Missing | "Edit values and re-assess" only |
-| FR-23 | Base model v0 on ADNI | Real-ADNI scripts exist (3D pipeline) | Partial | v0 = first federated run on the synthetic cohort; ADNI needs data access |
+| FR-23 | Base model v0 on ADNI | Real-ADNI scripts exist (3D pipeline) | Partial | `scripts/build_adni_cohort.py` builds the three nodes from ADNIMERGE2 (2,957 participants, 73 sites); results in README section 7 |
 | FR-24 | Scheduled hospital loop | Manual jobs | Partial | Manual "start round set"; no scheduler |
 | FR-25 | Release gate (per-site PR-AUC, ε) | None | Missing | Gate on per-site PR-AUC drop and ε ≤ 5 |
 | FR-26..31 | Patient health assistant (LLM, SOS, medicines, Hindi) | None | Missing | Not planned in this pass |
@@ -125,7 +125,7 @@ implemented.
 | FR-20 | Consortium dashboard: accuracy, privacy, explainability, fairness by age, sex, education | None | Partial | Each run reports per-site metrics, epsilon and recall by education band and sex; no age bands, no explainability score, no separate dashboard | `RunReport.tsx`, `Reports.tsx` |
 | FR-21 | Repeat assessments, change over time | None | Done | Visits per patient; trend table of key scores and p(convert) | `PatientWorkspace.tsx` |
 | FR-22 | Counterfactual query (P2) | None | Done | `what-if` endpoint re-runs edited values without saving | `test_what_if_does_not_store` |
-| FR-23 | Base model v0 on ADNI across its sites | 3D ADNI scripts | Partial | First federated run on the synthetic three-site cohort acts as v1; ADNI access pending | - |
+| FR-23 | Base model v0 on ADNI across its sites | 3D ADNI scripts | Partial | ADNI baseline tables, whole ADNI sites grouped into three nodes (`ml/data/adni.py`); synthetic cohort stays the default | - |
 | FR-24 | Scheduled retraining loop | Manual jobs | Partial | Runs started from the UI; no scheduler | `consortium_service.py` |
 | FR-25 | Release gate: no site worse, epsilon within NFR-05, explicit activation | None | Done | Per-site comparison with the active version (tolerance 0.02) and epsilon <= 5; rejected versions cannot be activated | `release_gate`; `test_release_gate`, `test_rejected_version_cannot_be_activated` |
 | FR-26 to FR-30 | Patient health assistant | None | Missing | Not started (PRD phase 11) | - |

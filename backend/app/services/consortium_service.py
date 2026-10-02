@@ -46,16 +46,21 @@ class ConsortiumService:
         for site in SITES:
             records = load_site_records(site.site_id, settings.DATA_DIR)
             mci = records[records["diagnosis"] == "MCI"]
+            real = "adni_site" in records  # built by scripts/build_adni_cohort.py
+            scanner = site.scanner
+            if real:
+                releases = sorted(records["freesurfer"].dropna().astype(str).unique())
+                scanner = f"{records['adni_site'].nunique()} ADNI sites; FreeSurfer {', '.join(releases)}"
             result.append({
                 "site_id": site.site_id,
                 "name": site.name,
-                "scanner": site.scanner,
+                "scanner": scanner,
                 "is_this_node": site.site_id == settings.NODE_SITE_ID,
                 "connection": "local node" if site.site_id == settings.NODE_SITE_ID else "simulated in-process",
                 "records": int(len(records)),
                 "mci_with_follow_up": int(mci["converted_24m"].notna().sum()),
                 "missing_value_rate": round(float(records[MODEL_FEATURES].isna().mean().mean()), 3),
-                "dataset": "synthetic cohort",
+                "dataset": "ADNI baseline cohort" if real else "synthetic cohort",
                 "last_participation": last.get(site.site_id),
             })
         return result

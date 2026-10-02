@@ -147,7 +147,9 @@ to 0-1.
 * **Audit log:** each row stores the previous row's hash, and a verification endpoint recomputes
   the chain.
 
-## 7. Results (synthetic cohort)
+## 7. Results
+
+### 7.1 Synthetic cohort
 
 Progression task, 10 rounds, 5 seeds (the seed also changes the train/test split), mean +/- std
 of held-out PR-AUC. The bracket gives the gain over the same site training alone, in points.
@@ -182,10 +184,48 @@ Reading:
   without DP and narrowly missed with DP. The second is not met (about 0.73). Neither result says
   anything about real patients.
 
+### 7.2 ADNI baseline cohort
+
+Built with `python -m scripts.build_adni_cohort` from the ADNIMERGE2 tables (download of
+2 Oct 2026): one baseline row per participant, 2,957 participants from 73 ADNI sites. Whole
+ADNI sites are grouped into the three nodes (1,478 / 986 / 493 participants from 30 / 26 / 17
+sites). Definitions are in `ml/data/adni.py`.
+
+| ADNI phase | CN | MCI | AD | MCI converted by 24 m | MCI stable at 24 m | MCI, follow-up < 24 m |
+|---|---|---|---|---|---|---|
+| ADNI1 | 229 | 397 | 193 | 141 | 197 | 59 |
+| ADNIGO | 1 | 128 | 0 | 7 | 104 | 17 |
+| ADNI2 | 293 | 341 | 148 | 70 | 218 | 53 |
+| ADNI3 | 378 | 242 | 73 | 18 | 146 | 78 |
+| ADNI4 | 302 | 184 | 48 | 13 | 15 | 156 |
+| **Total** | **1,203** | **1,292** | **462** | **249** | **680** | **363** |
+
+The progression task uses the 929 MCI participants with a 24-month outcome (26.8 % converters,
+so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 60 %, CSF 46 %, MRI
+volumes 35 %, plasma p-tau217 100 % (not in the extracted tables).
+
+Progression task, 10 rounds, 5 seeds, mean +/- std of held-out PR-AUC (`python -m
+scripts.compare_aggregation --data sites`). Brackets: gain over the same node training alone,
+in points.
+
+| | DP-SGD (epsilon <= 4.2) | Hospital A | Hospital B | Hospital C | No DP | Hospital A | Hospital B | Hospital C |
+|---|---|---|---|---|---|---|---|---|
+| FedAvg | 0.689 +/- 0.044 | 0.680 (+1.4) | 0.690 (+9.7) | 0.712 (+3.3) | 0.752 +/- 0.030 | 0.735 (+1.6) | 0.780 (+5.3) | 0.743 (+2.9) |
+| FedProx | 0.690 +/- 0.046 | 0.684 (+1.8) | 0.688 (+9.5) | 0.717 (+3.8) | 0.751 +/- 0.030 | 0.732 (+1.3) | 0.780 (+5.3) | 0.741 (+2.7) |
+| SCAFFOLD | 0.706 +/- 0.033 | 0.700 (+3.4) | 0.708 (+11.5) | 0.716 (+3.7) | 0.745 +/- 0.028 | 0.732 (+1.3) | 0.772 (+4.5) | 0.726 (+1.2) |
+
+Recall on converters at specificity 0.70 (SCAFFOLD): 0.843 +/- 0.089 with DP, 0.895 +/- 0.050
+without. Both PRD targets (PR-AUC >= 0.70, recall >= 0.80 at specificity 0.70) are met by
+SCAFFOLD with DP on average, with wide seed-to-seed spread (test sets of about 190 MCI
+participants). Every node gains from federation; the gain is largest with DP, where each node's
+own data is too small to train well under noise. The education fairness gap cannot be judged:
+ADNI participants are highly educated and the "< 12 years" band holds one converter per test split.
+The staging task (CN / MCI / AD) was not run on ADNI.
+
 ## 8. Testing
 
-* 108 automated tests pass (`python -m pytest tests`): 37 for the structured pipeline and the
-  clinical API, and 71 from the earlier research track.
+* 113 automated tests pass (`python -m pytest tests`): 42 for the structured pipeline, the ADNI
+  builder and the clinical API, and 71 from the earlier research track.
 * The frontend typechecks and builds.
 * A browser walk-through (`scripts/ui_smoke_test.py`) covers: train both tasks, activate, assess
   a patient, review, export the report, preview a what-if, check that clinicians cannot start
@@ -193,7 +233,8 @@ Reading:
 
 ## 9. Limitations
 
-* Synthetic data only. ADNI access is pending.
+* ADNI is one study split by site, not independent hospitals; baseline features only; plasma
+  p-tau217 absent; FreeSurfer calibration is done before the federation, not inside it.
 * All hospitals run in one process, so the trust boundary is enforced in code, not by a network.
   There is no Flower, TLS, encryption at rest or secure aggregation.
 * Threshold and recall-at-specificity are chosen on the reported test split, which is optimistic.

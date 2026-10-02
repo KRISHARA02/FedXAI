@@ -9,8 +9,9 @@ Final-year project, Dept. of CSE (Data Science), AKGEC Ghaziabad. Requirements:
 *FedXAI Product Requirements Document v2.2* (FEDXAI-PRD-v2.2). How the code maps to each
 requirement is in [docs/SRS_GAP_ANALYSIS.md](docs/SRS_GAP_ANALYSIS.md).
 
-> **Research prototype.** All patient and hospital data in this repository is synthetic. No
-> number the system produces is a clinical finding. It is not a medical device and must not be
+> **Research prototype.** All patient and hospital data in this repository is synthetic. Real
+> ADNI data can be built locally (section 14) and is never committed. No number the system
+> produces is a clinical finding. It is not a medical device and must not be
 > used for clinical decisions.
 
 ---
@@ -24,7 +25,8 @@ hospital trains the shared model on its own patients and sends back only model u
 resulting model version passes a **release gate** and is **activated explicitly** by the site.
 
 For the prototype, one node plays Hospital A and also hosts the aggregation server; Hospitals B
-and C are simulated in the same process with their own synthetic datasets.
+and C are simulated in the same process with their own datasets: a synthetic cohort by default,
+or real ADNI baseline records grouped by ADNI site (section 7).
 
 ## 2. Problem statement
 
@@ -49,7 +51,7 @@ Full table with evidence: [docs/SRS_GAP_ANALYSIS.md](docs/SRS_GAP_ANALYSIS.md#5-
 | Status | Requirements |
 |---|---|
 | Implemented | FR-02 local training, FR-03 versioning/signing/activation/rollback, FR-04 local inference, FR-05 progression + staging, FR-06 parameters with units, FR-07 ICV adjustment + harmonisation frozen in the model, FR-08 missing data, FR-09 SHAP + summary, FR-10 no result without explanation, FR-11 two-pane screen, FR-12 agree/uncertain/disagree, FR-13 report export, FR-16 same answer at every node, FR-17 egress allow-list, FR-18 DP-SGD with reported epsilon, FR-19 tamper-evident audit log, FR-21 visits over time, FR-22 what-if re-run, FR-25 release gate |
-| Partial | FR-01 (SCAFFOLD, FedAvg, FedProx; no Flower, no FedNova), FR-20 (per-site metrics and fairness gap per run; no separate consortium dashboard), FR-23 (base model trained on the synthetic cohort, not ADNI), FR-24 (runs are started manually, not scheduled) |
+| Partial | FR-01 (SCAFFOLD, FedAvg, FedProx; no Flower, no FedNova), FR-20 (per-site metrics and fairness gap per run; no separate consortium dashboard), FR-23 (base model trained on ADNI baseline tables from 73 sites grouped into three nodes, not on separate hospital data), FR-24 (runs are started manually, not scheduled) |
 | Not implemented | FR-14, FR-15 patient app and document OCR; FR-26 to FR-30 patient health assistant; FR-31 (version 2) |
 
 ## 5. System architecture
@@ -88,6 +90,7 @@ microservices or external services.
 | Module | Responsibility |
 |---|---|
 | `ml/data/cohort.py` | The 20 structured parameters of PRD 4.3 (units, ranges, required flags); synthetic three-site cohort with scanner bias, cognitive reserve, missing values and 24-month conversion labels; synthetic demo patients |
+| `ml/data/adni.py` | Real ADNI baseline cohort from the ADNIMERGE2 tables: feature mapping, 24-month conversion labels, FreeSurfer calibration, whole ADNI sites grouped into the three nodes |
 | `ml/data/preprocessing.py` | ICV adjustment; ComBat-style site harmonisation (age and sex effects kept); standardisation; missing-value flags; missing-data refusal. Fitted from per-site sums only |
 | `ml/models/tabular_mlp.py` | One-hidden-layer MLP (32 units), no BatchNorm |
 | `ml/federated/federation.py` | Site nodes, local training (FedAvg / FedProx / SCAFFOLD, optional DP-SGD), aggregation, per-site evaluation, fairness counts, local-only comparison, release gate |
@@ -150,6 +153,44 @@ SCAFFOLD and FedAvg are effectively tied here, which matches the PRD's own findi
 harmonisation removes most of the drift SCAFFOLD corrects. Federation helps the smallest site
 (Hospital C) by +5 to +11 PR-AUC points over training alone with DP, and +3 to +4 without.
 These are synthetic-data numbers.
+
+### Results on ADNI
+
+Built with `python -m scripts.build_adni_cohort` from the ADNIMERGE2 tables (download of
+2 Oct 2026): one baseline row per participant, 2,957 participants from 73 ADNI sites. Whole
+ADNI sites are grouped into the three nodes (1,478 / 986 / 493 participants from 30 / 26 / 17
+sites). Definitions are in `ml/data/adni.py`.
+
+| ADNI phase | CN | MCI | AD | MCI converted by 24 m | MCI stable at 24 m | MCI, follow-up < 24 m |
+|---|---|---|---|---|---|---|
+| ADNI1 | 229 | 397 | 193 | 141 | 197 | 59 |
+| ADNIGO | 1 | 128 | 0 | 7 | 104 | 17 |
+| ADNI2 | 293 | 341 | 148 | 70 | 218 | 53 |
+| ADNI3 | 378 | 242 | 73 | 18 | 146 | 78 |
+| ADNI4 | 302 | 184 | 48 | 13 | 15 | 156 |
+| **Total** | **1,203** | **1,292** | **462** | **249** | **680** | **363** |
+
+The progression task uses the 929 MCI participants with a 24-month outcome (26.8 % converters,
+so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 60 %, CSF 46 %, MRI
+volumes 35 %, plasma p-tau217 100 % (not in the extracted tables).
+
+Progression task, 10 rounds, 5 seeds, mean +/- std of held-out PR-AUC (`python -m
+scripts.compare_aggregation --data sites`). Brackets: gain over the same node training alone,
+in points.
+
+| | DP-SGD (epsilon <= 4.2) | Hospital A | Hospital B | Hospital C | No DP | Hospital A | Hospital B | Hospital C |
+|---|---|---|---|---|---|---|---|---|
+| FedAvg | 0.689 +/- 0.044 | 0.680 (+1.4) | 0.690 (+9.7) | 0.712 (+3.3) | 0.752 +/- 0.030 | 0.735 (+1.6) | 0.780 (+5.3) | 0.743 (+2.9) |
+| FedProx | 0.690 +/- 0.046 | 0.684 (+1.8) | 0.688 (+9.5) | 0.717 (+3.8) | 0.751 +/- 0.030 | 0.732 (+1.3) | 0.780 (+5.3) | 0.741 (+2.7) |
+| SCAFFOLD | 0.706 +/- 0.033 | 0.700 (+3.4) | 0.708 (+11.5) | 0.716 (+3.7) | 0.745 +/- 0.028 | 0.732 (+1.3) | 0.772 (+4.5) | 0.726 (+1.2) |
+
+Recall on converters at specificity 0.70 (SCAFFOLD): 0.843 +/- 0.089 with DP, 0.895 +/- 0.050
+without. Both PRD targets (PR-AUC >= 0.70, recall >= 0.80 at specificity 0.70) are met by
+SCAFFOLD with DP on average, with wide seed-to-seed spread (test sets of about 190 MCI
+participants). Every node gains from federation; the gain is largest with DP, where each node's
+own data is too small to train well under noise. The education fairness gap cannot be judged:
+ADNI participants are highly educated and the "< 12 years" band holds one converter per test split.
+The staging task (CN / MCI / AD) was not run on ADNI.
 
 ## 8. Explainable AI workflow
 
@@ -295,6 +336,21 @@ of `FEDXAI_DEMO_PASSWORD` (default `fedxai-demo`) when the node first starts. To
 A new node has no active model. Train one as `admin` (about 10 seconds), activate it, then
 assess patients as `dr.rao`.
 
+**Real ADNI data (optional).** With ADNI access, download *ADNIMERGE2* (ARC Builder, Study
+Files) and put `ADNIMERGE2.tar.gz` in `download/`, then:
+
+```bash
+pip install pyreadr
+python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz DXSUM REGISTRY PTDEMOG MMSE MOCA ADAS CDR FAQ NEUROBAT APOERES UPENNBIOMK_ROCHE_ELECSYS UCSFFSX UCSFFSX51 UCSFFSX6
+mkdir -p data/adni && unzip -o download/adni_tables.zip -d data/adni
+python -m scripts.build_adni_cohort           # writes data/sites/<node>/records.csv
+```
+
+Restart the backend and train a new model; models trained on the synthetic cohort carry its
+harmonisation parameters and should not be used on ADNI records. Delete `data/sites/` to go back
+to the synthetic cohort. `data/adni/` and `data/sites/` are git-ignored: ADNI data must not be
+committed or shared outside the ADNI data use agreement.
+
 Other commands:
 
 ```bash
@@ -306,7 +362,7 @@ python scripts/generate_pdf.py                           # PROJECT_REPORT.md -> 
 ## 15. Testing
 
 ```bash
-python -m pytest tests -q                  # 108 tests, about 40 s on a laptop CPU
+python -m pytest tests -q                  # 113 tests, about 75 s on a laptop CPU
 cd frontend && npx tsc --noEmit && npm run build
 python -m scripts.ui_smoke_test            # browser walk-through; needs both servers and Playwright
 ```
@@ -319,14 +375,18 @@ The structured-feature pipeline is covered by these files:
 | `test_egress_guard.py` | Allow-list accepts valid payloads and rejects nine kinds of leak; canary identifiers never appear in recorded traffic |
 | `test_federated_scaffold.py` | SCAFFOLD equals FedAvg in round 1 and differs after; sample-weighted aggregation; payload contents; accountant behaviour; release gate rejects non-DP models and compares against the active version |
 | `test_shap_and_registry.py` | Shapley values match the closed form for a linear model, add up and are deterministic; activation and roll back; rejected versions cannot be activated; tampered or wrongly signed artefacts are refused; artefacts hold no patient data; two nodes give identical output |
+| `test_adni_cohort.py` | ADNI builder on hand-made ADNI-shaped tables: 24-month labels, baseline matching and screening window, "not done" codes, Elecsys clipping, failed segmentations, FreeSurfer calibration, whole sites per node |
 | `test_clinical_api.py` | Sign-in required; role checks; full assessment workflow under 5 s; what-if stores nothing; missing-data refusal; range validation; no result without explanation; audit chain detects an edit |
 
 The 71 tests of the earlier research track also still pass.
 
 ## 16. Known limitations
 
-* **Synthetic data only.** No ADNI or OASIS data is used (access pending), so the metrics above
-  describe the synthetic generator, not patients.
+* **ADNI is one study, not three hospitals.** The ADNI results come from one protocol with
+  central quality control, split by site; real hospitals differ more. Baseline features only;
+  plasma p-tau217 is absent; MoCA, CSF and MRI are often missing. FreeSurfer releases are put
+  on one scale using cognitively normal participants of all nodes, a step done before the
+  federation rather than inside it. The synthetic cohort remains the default for development.
 * **One process.** The hospitals are simulated in-process; there is no Flower, gRPC or network
   boundary for the structured pipeline.
 * The decision threshold and "recall at specificity 0.70" are chosen on the same held-out split
@@ -347,7 +407,7 @@ The 71 tests of the earlier research track also still pass.
 
 In PRD order:
 
-1. Real cohort access (ADNI/OASIS) and the sMCI/pMCI evaluation on it (phase 4).
+1. External validation on a second cohort (OASIS, or NACC), and longitudinal features from follow-up visits.
 2. Separate processes per site with Flower transport and per-site PostgreSQL (phases 0 and 5).
 3. FedNova step normalisation, since the sites take 22, 16 and 7 local steps per epoch.
 4. A packet-capture "nothing leaks" demonstration over a real network (phase 6).
