@@ -1,12 +1,16 @@
-"""Pull the ADNIMERGE patient table out of the ADNIMERGE R package.
+"""Pull tables out of the ADNIMERGE / ADNIMERGE2 R package (no R needed).
 
-Usage (no R needed):
     pip install pyreadr pandas
-    python scripts/extract_adnimerge.py ADNIMERGE_0.0.1.tar.gz
 
-Writes adnimerge.csv.zip next to the package. Upload that file; it is much
-smaller than the package. The table holds ADNI participant data, so keep it
-under your ADNI data use agreement and do not commit it to the repository.
+List the tables in the package:
+    python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz
+
+Export chosen tables (names as listed) into one zip of CSV files:
+    python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz ADSL ADQS
+
+The package may be the .tar.gz or its already-unpacked folder. The zip is
+written next to it as adni_tables.zip. The tables hold ADNI participant data,
+so keep them under your ADNI data use agreement and never commit them.
 """
 
 import re
@@ -18,30 +22,50 @@ from pathlib import Path
 
 import pyreadr
 
-TABLE = re.compile(r"(^|/)data/adnimerge\.(rda|rdata)$", re.IGNORECASE)
+DATA_FILE = re.compile(r"(^|[/\\])data[/\\]([^/\\]+)\.(rda|rdata)$", re.IGNORECASE)
 
 
-def main(package: str) -> None:
+def data_files(package: Path, workdir: Path) -> dict:
+    """Map table name -> local .rda path, unpacking the tarball if needed."""
+    if package.is_dir():
+        paths = [p for p in package.rglob("*") if DATA_FILE.search(str(p))]
+    else:
+        with tarfile.open(package) as tar:
+            members = [m for m in tar.getmembers() if DATA_FILE.search(m.name)]
+            if not members:
+                sys.exit("No .rda/.rdata tables in the package. Data files seen:\n  "
+                         + "\n  ".join(m.name for m in tar.getmembers() if "/data/" in m.name)[:3000])
+            tar.extractall(workdir, members=members)
+            paths = [workdir / m.name for m in members]
+    return {DATA_FILE.search(str(p)).group(2): p for p in sorted(paths)}
+
+
+def main(package: str, wanted: list) -> None:
     package_path = Path(package)
-    with tarfile.open(package_path) as tar:
-        members = [m for m in tar.getmembers() if TABLE.search(m.name)]
-        if not members:
-            names = [m.name for m in tar.getmembers() if "/data/" in m.name][:20]
-            sys.exit("No data/adnimerge.rda(ta) found in the package. Data files seen:\n  " + "\n  ".join(names)
-                     + "\nIf you see Rdata.rdb / Rdata.rdx, use the R command in the README instead.")
-        with tempfile.TemporaryDirectory() as tmp:
-            tar.extract(members[0], tmp)
-            frames = pyreadr.read_r(str(Path(tmp) / members[0].name))
+    with tempfile.TemporaryDirectory() as tmp:
+        files = data_files(package_path, Path(tmp))
+        if not wanted:
+            print(f"{len(files)} tables in the package (name, compressed size):")
+            for name, path in files.items():
+                print(f"  {name:30s} {path.stat().st_size / 1e6:8.2f} MB")
+            print("\nCopy this list into the chat.")
+            return
 
-    name, table = next(iter(frames.items()))
-    out = package_path.with_name("adnimerge.csv.zip")
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("adnimerge.csv", table.to_csv(index=False))
-    print(f"Table '{name}': {len(table)} rows x {table.shape[1]} columns")
+        lookup = {name.lower(): name for name in files}
+        missing = [w for w in wanted if w.lower() not in lookup]
+        if missing:
+            sys.exit(f"Not in the package: {', '.join(missing)}. Run without table names to list them.")
+
+        out = package_path.parent / "adni_tables.zip"
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+            for w in wanted:
+                for name, table in pyreadr.read_r(str(files[lookup[w.lower()]])).items():
+                    archive.writestr(f"{name}.csv", table.to_csv(index=False))
+                    print(f"  {name}: {len(table)} rows x {table.shape[1]} columns")
     print(f"Saved {out} ({out.stat().st_size / 1e6:.1f} MB). Upload this file.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:])
