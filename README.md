@@ -205,6 +205,43 @@ same 10 seeds: -0.007 PR-AUC with DP, p = 0.63; +0.001 without, p = 1.0). On the
 who have a plasma value (about 40 per split, 11 converters) PR-AUC rose from 0.62 to 0.65 with
 DP and from 0.65 to 0.67 without, too few patients to call it a real gain.
 
+**Amygdala volume and cortical thickness** (`ml/data/mri_regions.py`). The four volumes use a
+small part of each FreeSurfer 7 run, which reports 326 regional measures. The model now also
+takes amygdala volume (ICV-adjusted and harmonised like the other volumes) and the mean
+left/right cortical thickness of seven regions Alzheimer's disease thins early: entorhinal,
+parahippocampal, fusiform, inferior and middle temporal, precuneus and inferior parietal
+(27 inputs, up from 19). They are measured for 96 % of labelled MCI participants. Paired test
+(`python -m scripts.compare_mri_measures --seeds 10 --first-seed 10`, same patients, splits
+and settings; test PR-AUC):
+
+| | 19 inputs | + 8 MRI measures | Gain |
+|---|---|---|---|
+| No DP, seeds 10-19 | 0.727 | 0.760 | +0.034 (better in 8/10 seeds, p = 0.010) |
+| DP, seeds 10-19 | 0.694 | 0.714 | +0.020 (7/10, p = 0.105) |
+| DP, fresh seeds 20-29 | 0.685 | 0.712 | +0.027 (7/10, p = 0.064) |
+| Logistic regression, 5-fold x 10 | 0.719 | 0.735 | +0.017 (better in 44/50 folds) |
+
+With the measures built into the cohort, the default model reaches PR-AUC **0.719 +/- 0.057
+with DP** (epsilon <= 4.57; recall / specificity at the threshold 0.84 / 0.68) and 0.759 +/-
+0.063 without (0.88 / 0.69); the table above this paragraph is for the 19-input model. The
+two-measure variant (AD-signature thickness composite plus amygdala) gave no clear gain. In the
+SHAP check (3 seeds) all eight new measures push the estimate the expected way (thinner cortex,
+smaller amygdala: higher risk), and inferior and middle temporal thickness are the two largest
+contributions. Age now points slightly the other way (older: lower risk), as does RAVLT
+forgetting: thickness is not age-adjusted, so for a given thickness an older patient's thinning
+is more likely to be normal ageing. Staging (CN / MCI / AD) did not benefit: balanced accuracy
+0.777 against 0.791 with the 19 inputs (paired, DP, seeds 10-19: -0.014, better in 3/10 seeds,
+p = 0.23, not significant). Model versions store their input list; versions trained
+before this change keep using their 19 inputs.
+
+**Tried without gain.** Change since baseline (MMSE, ADAS-Cog 13, CDR-SB, FAQ, hippocampal and
+ventricular volume, per year) on a month-12 landmark cohort (`ml/data/longitudinal.py`,
+`scripts/compare_longitudinal.py`; 666 patients): +0.016 PR-AUC with DP (p = 0.28), -0.002
+without. A yearly discrete-time survival model that also learns from 152 MCI patients followed
+12-23 months: +0.001 (pooled logistic regression, p = 0.75). The learning curve is flat (594 to
+743 training patients: +0.004), so more patients of the same kind help little; more informative
+measurements do.
+
 **How the defaults were chosen** (on the data before FreeSurfer 7 and plasma were added). `python -m scripts.tune_dp --data sites` tried 96
 combinations of algorithm, batch size, learning rate and clip norm, then rounds and local
 epochs for the best of them, each with the smallest noise that keeps every site's epsilon <= 5,
@@ -241,7 +278,8 @@ For an assessment (`clinical_service.run_assessment`):
 
 1. The visit's values plus the patient's sex, education and age at the visit form the record.
 2. Missing-data rules (FR-08): age, sex, education and MMSE are required; volumes need an ICV;
-   if more than 50 % of the 19 model inputs are missing, the assessment is refused.
+   if more than 50 % of the model's inputs (27 since amygdala volume and cortical thickness were
+   added; 19 for earlier versions) are missing, the assessment is refused.
 3. The record is ICV-adjusted, harmonised with this site's frozen parameters, standardised, and
    missing values are flagged.
 4. The MLP's outputs go through the version's calibration, giving class probabilities that match
@@ -465,7 +503,8 @@ The 71 tests of the earlier research track also still pass.
 
 In PRD order:
 
-1. External validation on a second cohort (OASIS, or NACC), and longitudinal features from follow-up visits.
+1. External validation on a second cohort (OASIS, or NACC). (Change-over-time features and a
+   time-to-conversion model were tested on ADNI and gave no gain; see section 7.)
 2. Separate processes per site with Flower transport and per-site PostgreSQL (phases 0 and 5).
 3. FedNova step normalisation, since the sites take 22, 16 and 7 local steps per epoch.
 4. A packet-capture "nothing leaks" demonstration over a real network (phase 6).

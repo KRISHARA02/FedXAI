@@ -45,17 +45,46 @@ FEATURES: List[Feature] = [
     Feature("entorhinal", "Entorhinal volume", "mm3", "MRI volumetry", 800, 7000, volumetric=True),
     Feature("ventricles", "Ventricular volume", "mm3", "MRI volumetry", 3000, 250000, volumetric=True),
     Feature("whole_brain", "Whole-brain volume", "mm3", "MRI volumetry", 500000, 1600000, volumetric=True),
+    Feature("amygdala", "Amygdala volume", "mm3", "MRI volumetry", 1000, 6000, volumetric=True),
     Feature("icv", "Intracranial volume", "mm3", "MRI volumetry", 900000, 2300000),
+    # Mean cortical thickness of left and right hemisphere, FreeSurfer (aparc) regions where
+    # Alzheimer's disease thins the cortex early. Not scaled to head size.
+    Feature("entorhinal_thickness", "Entorhinal thickness", "mm", "MRI cortical thickness", 1.0, 5.0),
+    Feature("parahippocampal_thickness", "Parahippocampal thickness", "mm", "MRI cortical thickness", 1.0, 5.0),
+    Feature("fusiform_thickness", "Fusiform thickness", "mm", "MRI cortical thickness", 1.0, 5.0),
+    Feature("inferior_temporal_thickness", "Inferior temporal thickness", "mm", "MRI cortical thickness", 1.0, 5.0),
+    Feature("middle_temporal_thickness", "Middle temporal thickness", "mm", "MRI cortical thickness", 1.0, 5.0),
+    Feature("precuneus_thickness", "Precuneus thickness", "mm", "MRI cortical thickness", 1.0, 5.0),
+    Feature("inferior_parietal_thickness", "Inferior parietal thickness", "mm", "MRI cortical thickness", 1.0, 5.0),
 ]
 
 FEATURE_BY_NAME: Dict[str, Feature] = {f.name: f for f in FEATURES}
 
 # ICV is the normalisation denominator, not a predictor (PRD 4.3).
 MODEL_FEATURES: List[str] = [f.name for f in FEATURES if f.name != "icv"]
+# The inputs of models trained before amygdala volume and cortical thickness were added.
+LEGACY_MODEL_FEATURES: List[str] = [
+    "age", "sex", "education_years", "mmse", "moca", "adas_cog13", "cdr_sb", "faq", "ravlt_immediate",
+    "ravlt_forgetting", "apoe4", "csf_abeta42", "csf_ptau181", "csf_ttau", "plasma_ptau217",
+    "hippocampus", "entorhinal", "ventricles", "whole_brain",
+]
 VOLUMETRIC_FEATURES: List[str] = [f.name for f in FEATURES if f.volumetric]
 REQUIRED_FEATURES: List[str] = [f.name for f in FEATURES if f.required]
 
+THICKNESS_FEATURES: List[str] = [f.name for f in FEATURES if f.group == "MRI cortical thickness"]
+
 DIAGNOSES = ["CN", "MCI", "AD"]
+
+# Synthetic cortical thickness: (cognitively normal mean in mm, thinning per unit of severity).
+THICKNESS_PROFILE = {
+    "entorhinal_thickness": (3.25, 0.17),
+    "parahippocampal_thickness": (2.65, 0.10),
+    "fusiform_thickness": (2.65, 0.08),
+    "inferior_temporal_thickness": (2.72, 0.09),
+    "middle_temporal_thickness": (2.72, 0.09),
+    "precuneus_thickness": (2.27, 0.07),
+    "inferior_parietal_thickness": (2.33, 0.08),
+}
 
 
 @dataclass(frozen=True)
@@ -170,16 +199,23 @@ def _measure(rng: np.random.RandomState, site: SiteProfile, latent: Dict[str, fl
         "entorhinal": head * (3900 - 420 * s - 18 * age_c) * site.volume_bias["entorhinal"] + rng.normal(0, 330),
         "ventricles": head * (30000 + 10500 * s + 1300 * age_c) * site.volume_bias["ventricles"] + rng.normal(0, 7000),
         "whole_brain": head * (1_060_000 - 26_000 * s - 3_500 * age_c) * site.volume_bias["whole_brain"] + rng.normal(0, 30_000),
+        "amygdala": head * (2900 - 300 * s - 14 * age_c) * site.volume_bias["hippocampus"] + rng.normal(0, 260),
         "icv": icv,
     }
+    # Cortical thickness (mm): no head-size scaling; the entorhinal cortex thins first.
+    for name, (base, per_severity) in THICKNESS_PROFILE.items():
+        values[name] = base - per_severity * s - 0.006 * age_c + rng.normal(0, 0.14)
 
     for name, value in values.items():
         feature = FEATURE_BY_NAME[name]
         values[name] = float(np.clip(value, feature.low, feature.high))
     # Round to the precision a clinic would report.
     for name in ("mmse", "moca", "adas_cog13", "ravlt_immediate", "ravlt_forgetting", "education_years",
-                 "csf_abeta42", "csf_ptau181", "csf_ttau", "hippocampus", "entorhinal", "ventricles", "whole_brain", "icv"):
+                 "csf_abeta42", "csf_ptau181", "csf_ttau", "hippocampus", "entorhinal", "ventricles", "whole_brain",
+                 "amygdala", "icv"):
         values[name] = float(np.round(values[name]))
+    for name in THICKNESS_PROFILE:
+        values[name] = float(np.round(values[name], 2))
     values["faq"] = float(np.round(values["faq"]))
     values["plasma_ptau217"] = float(np.round(values["plasma_ptau217"], 2))
     values["cdr_sb"] = float(np.round(values["cdr_sb"] * 2) / 2)
@@ -191,7 +227,7 @@ def _measure(rng: np.random.RandomState, site: SiteProfile, latent: Dict[str, fl
         "ravlt": ["ravlt_immediate", "ravlt_forgetting"],
         "csf": ["csf_abeta42", "csf_ptau181", "csf_ttau"],
         "plasma": ["plasma_ptau217"],
-        "mri": VOLUMETRIC_FEATURES + ["icv"],
+        "mri": VOLUMETRIC_FEATURES + ["icv"] + THICKNESS_FEATURES,
     }
     for group, names in groups.items():
         if rng.rand() < rates[group]:

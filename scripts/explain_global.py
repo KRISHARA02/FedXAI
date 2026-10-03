@@ -29,6 +29,9 @@ EXPECTED_DIRECTION = {
     "age": +1, "mmse": -1, "moca": -1, "adas_cog13": +1, "cdr_sb": +1, "faq": +1,
     "ravlt_immediate": -1, "ravlt_forgetting": +1, "apoe4": +1, "csf_abeta42": -1, "csf_ptau181": +1,
     "csf_ttau": +1, "plasma_ptau217": +1, "hippocampus": -1, "entorhinal": -1, "ventricles": +1, "whole_brain": -1,
+    "amygdala": -1, "entorhinal_thickness": -1, "parahippocampal_thickness": -1, "fusiform_thickness": -1,
+    "inferior_temporal_thickness": -1, "middle_temporal_thickness": -1, "precuneus_thickness": -1,
+    "inferior_parietal_thickness": -1,
     # No fixed expectation: education acts through cognitive reserve, sex effects are inconsistent.
     "education_years": 0, "sex": 0,
 }
@@ -38,7 +41,7 @@ def explain_seed(records, seed, orderings, dp=True):
     outcome = run_federation(FederationConfig(seed=seed, dp_enabled=dp), records, compare_local_only=False)
     model, cal = outcome.model.eval(), outcome.report["calibration"]
     preprocessor = outcome.nodes[0].preprocessor
-    groups = [preprocessor.input_columns(f) for f in MODEL_FEATURES]
+    groups = [preprocessor.input_columns(f) for f in preprocessor.features]
     reference = preprocessor.reference_input()
 
     import torch
