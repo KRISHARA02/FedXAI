@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from ml.data import mri_regions
-from ml.data.cohort import FEATURE_BY_NAME, FEATURES, MODEL_FEATURES, VOLUMETRIC_FEATURES
+from ml.data.cohort import FEATURE_BY_NAME, FEATURES, LEGACY_MODEL_FEATURES, MODEL_FEATURES, VOLUMETRIC_FEATURES
 
 
 def _fs7_row(rid, date, release, thickness, amygdala_half, qc="Pass"):
@@ -50,9 +50,18 @@ def test_measures_are_matched_qc_checked_and_put_on_one_release(adni_dir, cohort
     assert "raw_icv" not in cohort and "fs7_release" not in cohort
 
 
+def test_model_inputs_include_the_mri_measures():
+    for name in list(mri_regions.REGION_THICKNESS) + ["amygdala"]:
+        assert name in MODEL_FEATURES
+    assert "amygdala" in VOLUMETRIC_FEATURES and "entorhinal_thickness" not in VOLUMETRIC_FEATURES
+    assert "signature_thickness" not in MODEL_FEATURES  # experiment-only composite
+
+
 def test_use_mri_features_marks_only_volumes_as_volumetric():
     saved = (list(FEATURES), list(MODEL_FEATURES), list(VOLUMETRIC_FEATURES), dict(FEATURE_BY_NAME))
     try:
+        MODEL_FEATURES[:] = LEGACY_MODEL_FEATURES
+        VOLUMETRIC_FEATURES[:] = [n for n in VOLUMETRIC_FEATURES if n != "amygdala"]
         mri_regions.use_mri_features(["entorhinal_thickness", "amygdala"])
         assert MODEL_FEATURES[-2:] == ["entorhinal_thickness", "amygdala"]
         assert "amygdala" in VOLUMETRIC_FEATURES and "entorhinal_thickness" not in VOLUMETRIC_FEATURES
@@ -60,3 +69,20 @@ def test_use_mri_features_marks_only_volumes_as_volumetric():
         FEATURES[:], MODEL_FEATURES[:], VOLUMETRIC_FEATURES[:] = saved[0], saved[1], saved[2]
         FEATURE_BY_NAME.clear()
         FEATURE_BY_NAME.update(saved[3])
+
+
+def test_preprocessor_remembers_its_features_and_old_artefacts_load_with_the_original_inputs():
+    from ml.data.preprocessing import FeaturePreprocessor
+    stats = {n: 0.0 for n in MODEL_FEATURES}
+    pre = FeaturePreprocessor({}, {}, {}, means=stats, stds={n: 1.0 for n in MODEL_FEATURES})
+    data = pre.to_dict()
+    assert data["features"] == MODEL_FEATURES
+    assert FeaturePreprocessor.from_dict(data).features == MODEL_FEATURES
+
+    del data["features"]  # saved before the feature list was stored
+    old = FeaturePreprocessor.from_dict(data)
+    assert old.features == LEGACY_MODEL_FEATURES and old.num_inputs == 2 * len(LEGACY_MODEL_FEATURES)
+    record = {n: 1.0 for n in MODEL_FEATURES}
+    x, _ = old.transform(pd.DataFrame([record]), "hospital_a")
+    assert x.shape == (1, 2 * len(LEGACY_MODEL_FEATURES))
+    assert old.input_columns("whole_brain") == [18, 37]

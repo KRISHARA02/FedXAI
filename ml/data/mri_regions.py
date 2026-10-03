@@ -1,8 +1,10 @@
-"""Richer MRI measures from FreeSurfer 7 (UCSFFSX7) for the baseline ADNI cohort (experiment).
+"""Richer MRI measures from FreeSurfer 7 (UCSFFSX7) for the baseline ADNI cohort.
 
-The model's MRI inputs are four volumes. UCSFFSX7 has 326 regional measures per scan; this
-module adds cortical thickness in the regions Alzheimer's disease thins first, and amygdala
-volume, each the mean (thickness) or sum (volume) of the left and right hemisphere:
+The model's original MRI inputs were four volumes. UCSFFSX7 has 326 regional measures per scan;
+this module reads cortical thickness in the regions Alzheimer's disease thins first, and amygdala
+volume, each the mean (thickness) or sum (volume) of the left and right hemisphere. The seven
+regional thicknesses and amygdala volume are model inputs (ml/data/cohort.py FEATURES), added
+to the ADNI cohort by build_baseline_cohort; the signature composite is for experiments only.
 
   signature_thickness  mean of entorhinal, fusiform, inferior and middle temporal thickness
                        (the "AD signature" region set of Jack et al.)
@@ -16,6 +18,7 @@ scale with one factor per measure estimated on cognitively normal participants
 dependent, so it is not ICV-adjusted.
 """
 
+import os
 from typing import Dict, List
 
 import numpy as np
@@ -36,9 +39,10 @@ REGION_THICKNESS = {
 SIGNATURE_REGIONS = ["entorhinal_thickness", "fusiform_thickness", "inferior_temporal_thickness", "middle_temporal_thickness"]
 
 MRI_FEATURES: List[Feature] = [
-    Feature("signature_thickness", "AD-signature cortical thickness", "mm", "MRI volumetry", 1.0, 4.5),
-    *[Feature(name, name.replace("_", " ").capitalize(), "mm", "MRI volumetry", 1.0, 5.0) for name in REGION_THICKNESS],
-    Feature("amygdala", "Amygdala volume", "mm3", "MRI volumetry", 1000, 6000, volumetric=True),
+    # Experiment-only composite; the model uses the separate regions.
+    Feature("signature_thickness", "AD-signature cortical thickness", "mm", "MRI cortical thickness", 1.0, 4.5),
+    *[FEATURE_BY_NAME[name] for name in REGION_THICKNESS],
+    FEATURE_BY_NAME["amygdala"],
 ]
 REFERENCE_RELEASE = "7.2.0"
 
@@ -60,8 +64,17 @@ def _scans(adni_dir: str) -> pd.DataFrame:
 
 
 def add_mri_measures(cohort: pd.DataFrame, adni_dir: str) -> Dict[str, Dict[str, float]]:
-    """Add MRI_FEATURES to the baseline cohort in place; returns the release factors."""
+    """Add MRI_FEATURES to the baseline cohort in place; returns the release factors.
+
+    Without a UCSFFSX7 table with the regional columns, the measures are left missing.
+    """
     names = [f.name for f in MRI_FEATURES]
+    needed = ["ST12SV", "ST71SV", "FSVER"] + [c for pair in REGION_THICKNESS.values() for c in pair]
+    path = os.path.join(adni_dir, "UCSFFSX7.csv")
+    if not os.path.exists(path) or any(c not in pd.read_csv(path, nrows=0).columns for c in needed):
+        for name in names:
+            cohort[name] = np.nan
+        return {}
     picked = adni._nearest(cohort[["rid", "baseline_date"]], _scans(adni_dir), "EXAMDATE",
                            names + ["release", "raw_icv"])
     for column in picked.columns:
@@ -92,9 +105,12 @@ def use_mri_features(names: List[str]) -> None:
     allow-list and the federation, so they are extended in place.
     """
     for feature in MRI_FEATURES:
-        if feature.name in names and feature.name not in MODEL_FEATURES:
+        if feature.name not in names:
+            continue
+        if feature.name not in FEATURE_BY_NAME:
             FEATURES.append(feature)
             FEATURE_BY_NAME[feature.name] = feature
+        if feature.name not in MODEL_FEATURES:
             MODEL_FEATURES.append(feature.name)
-            if feature.volumetric:
-                VOLUMETRIC_FEATURES.append(feature.name)
+        if feature.volumetric and feature.name not in VOLUMETRIC_FEATURES:
+            VOLUMETRIC_FEATURES.append(feature.name)

@@ -37,6 +37,9 @@ Feature sources
                     hippocampus = ST29SV + ST88SV, entorhinal = ST24CV + ST83CV,
                     ventricles = ST30SV + ST37SV + ST89SV + ST96SV (lateral + inferior lateral),
                     whole_brain = cerebrum + cerebellum + brainstem (see _whole_brain), icv = ST10CV
+  amygdala, *_thickness  UCSFFSX7 only: amygdala volume and the mean left/right cortical thickness
+                    of seven regions (ml/data/mri_regions.py); missing when the scan has no
+                    FreeSurfer 7 run
 
 FreeSurfer calibration
   Volumes come from UCSFFSX7 (FreeSurfer 7.2.0 for ADNI1-3, 7.4.1 for ADNI4) when it has
@@ -325,6 +328,8 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
 
     out["converted_24m"] = conversion_labels(adni_dir, base)
     out.attrs["freesurfer_factors"] = calibrate_freesurfer(out)
+    from ml.data.mri_regions import add_mri_measures  # imports this module
+    out.attrs["region_factors"] = add_mri_measures(out, adni_dir)
     return out
 
 

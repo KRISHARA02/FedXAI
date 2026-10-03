@@ -38,13 +38,11 @@ def _init(path: str) -> None:
 
 
 def _set_inputs(names) -> None:
+    """The original 19 model inputs (as when this experiment was run) plus the named change features."""
     from ml.data import longitudinal
-    from ml.data.cohort import FEATURE_BY_NAME, FEATURES, MODEL_FEATURES
-    change = {f.name for f in longitudinal.CHANGE_FEATURES}
-    MODEL_FEATURES[:] = [n for n in MODEL_FEATURES if n not in change]
-    FEATURES[:] = [f for f in FEATURES if f.name not in change]
-    for n in change:
-        FEATURE_BY_NAME.pop(n, None)
+    from ml.data.cohort import FEATURES, LEGACY_MODEL_FEATURES, MODEL_FEATURES, VOLUMETRIC_FEATURES
+    MODEL_FEATURES[:] = LEGACY_MODEL_FEATURES
+    VOLUMETRIC_FEATURES[:] = [f.name for f in FEATURES if f.volumetric and f.name in MODEL_FEATURES]
     longitudinal.use_change_features(names)
 
 

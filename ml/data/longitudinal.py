@@ -129,7 +129,10 @@ def use_change_features(names: List[str]) -> None:
     so it is extended in place.
     """
     for feature in CHANGE_FEATURES:
-        if feature.name in names and feature.name not in MODEL_FEATURES:
+        if feature.name not in names:
+            continue
+        if feature.name not in FEATURE_BY_NAME:
             FEATURES.append(feature)
             FEATURE_BY_NAME[feature.name] = feature
+        if feature.name not in MODEL_FEATURES:
             MODEL_FEATURES.append(feature.name)

@@ -37,14 +37,11 @@ def _init(path: str) -> None:
 
 
 def _set_inputs(names) -> None:
+    """The original 19 model inputs plus the named MRI measures."""
     from ml.data import mri_regions
-    from ml.data.cohort import FEATURE_BY_NAME, FEATURES, MODEL_FEATURES, VOLUMETRIC_FEATURES
-    extra = {f.name for f in mri_regions.MRI_FEATURES}
-    for shared in (MODEL_FEATURES, VOLUMETRIC_FEATURES):
-        shared[:] = [n for n in shared if n not in extra]
-    FEATURES[:] = [f for f in FEATURES if f.name not in extra]
-    for n in extra:
-        FEATURE_BY_NAME.pop(n, None)
+    from ml.data.cohort import FEATURES, LEGACY_MODEL_FEATURES, MODEL_FEATURES, VOLUMETRIC_FEATURES
+    MODEL_FEATURES[:] = LEGACY_MODEL_FEATURES
+    VOLUMETRIC_FEATURES[:] = [f.name for f in FEATURES if f.volumetric and f.name in MODEL_FEATURES]
     mri_regions.use_mri_features(names)
 
 

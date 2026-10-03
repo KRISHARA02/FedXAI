@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ml.data.cohort import MODEL_FEATURES, REQUIRED_FEATURES, VOLUMETRIC_FEATURES
+from ml.data.cohort import LEGACY_MODEL_FEATURES, MODEL_FEATURES, REQUIRED_FEATURES, VOLUMETRIC_FEATURES
 
 REFERENCE_ICV = 1_500_000.0
 
@@ -142,6 +142,7 @@ class FeaturePreprocessor:
         stds: Optional[Dict[str, float]] = None,
         max_missing_fraction: float = 0.5,
         missing_rates: Optional[Dict[str, float]] = None,
+        features: Optional[List[str]] = None,
     ) -> None:
         self.beta = beta
         self.site_params = site_params
@@ -150,16 +151,17 @@ class FeaturePreprocessor:
         self.stds = stds or {}
         self.max_missing_fraction = max_missing_fraction
         self.missing_rates = missing_rates or {}
+        # The model inputs this preprocessor (and the model trained with it) uses, in order.
+        self.features: List[str] = list(features) if features is not None else list(MODEL_FEATURES)
 
     @property
     def num_inputs(self) -> int:
-        return 2 * len(MODEL_FEATURES)
+        return 2 * len(self.features)
 
-    @staticmethod
-    def input_columns(feature: str) -> List[int]:
+    def input_columns(self, feature: str) -> List[int]:
         """Model input columns that belong to one clinical feature: its value and its missing flag."""
-        i = MODEL_FEATURES.index(feature)
-        return [i, len(MODEL_FEATURES) + i]
+        i = self.features.index(feature)
+        return [i, len(self.features) + i]
 
     def reference_input(self) -> np.ndarray:
         """The consortium-average patient as a model input, used as the SHAP reference.
@@ -169,8 +171,8 @@ class FeaturePreprocessor:
         that is almost never taken (e.g. plasma p-tau217) would be blamed in every explanation
         for being "not measured".
         """
-        flags = [self.missing_rates.get(name, 0.0) for name in MODEL_FEATURES]
-        return np.concatenate([np.zeros(len(MODEL_FEATURES)), flags]).astype(np.float32)
+        flags = [self.missing_rates.get(name, 0.0) for name in self.features]
+        return np.concatenate([np.zeros(len(self.features)), flags]).astype(np.float32)
 
     def harmonise(self, df: pd.DataFrame, site_id: str) -> pd.DataFrame:
         """ICV-adjust and site-harmonise. Records from a site without parameters are only ICV-adjusted."""
@@ -188,10 +190,10 @@ class FeaturePreprocessor:
     def transform(self, df: pd.DataFrame, site_id: str) -> Tuple[np.ndarray, np.ndarray]:
         """Return (model inputs, missing mask). Inputs are [standardised values | missing flags]."""
         values = self.harmonise(df, site_id)
-        raw = np.column_stack([pd.to_numeric(values[n], errors="coerce").to_numpy(float) for n in MODEL_FEATURES])
+        raw = np.column_stack([pd.to_numeric(values[n], errors="coerce").to_numpy(float) for n in self.features])
         missing = np.isnan(raw)
-        means = np.array([self.means[n] for n in MODEL_FEATURES])
-        stds = np.array([self.stds[n] for n in MODEL_FEATURES])
+        means = np.array([self.means[n] for n in self.features])
+        stds = np.array([self.stds[n] for n in self.features])
         scaled = np.where(missing, 0.0, (raw - means) / stds)
         return np.hstack([scaled, missing.astype(float)]).astype(np.float32), missing
 
@@ -200,14 +202,14 @@ class FeaturePreprocessor:
         absent_required = [n for n in REQUIRED_FEATURES if record.get(n) is None]
         if absent_required:
             raise MissingDataError(f"Required values missing: {', '.join(absent_required)}")
-        has_volume = any(record.get(n) is not None for n in VOLUMETRIC_FEATURES)
+        has_volume = any(record.get(n) is not None for n in VOLUMETRIC_FEATURES if n in self.features)
         if has_volume and record.get("icv") is None:
             raise MissingDataError("Intracranial volume is required to adjust the brain volumes")
-        missing = [n for n in MODEL_FEATURES if record.get(n) is None]
-        fraction = len(missing) / len(MODEL_FEATURES)
+        missing = [n for n in self.features if record.get(n) is None]
+        fraction = len(missing) / len(self.features)
         if fraction > self.max_missing_fraction:
             raise MissingDataError(
-                f"{len(missing)} of {len(MODEL_FEATURES)} values are missing "
+                f"{len(missing)} of {len(self.features)} values are missing "
                 f"({fraction:.0%}); the limit is {self.max_missing_fraction:.0%}"
             )
         return missing
@@ -223,6 +225,7 @@ class FeaturePreprocessor:
             "stds": self.stds,
             "max_missing_fraction": self.max_missing_fraction,
             "missing_rates": self.missing_rates,
+            "features": self.features,
         }
 
     @classmethod
@@ -235,4 +238,6 @@ class FeaturePreprocessor:
             stds=data["stds"],
             max_missing_fraction=data.get("max_missing_fraction", 0.5),
             missing_rates=data.get("missing_rates"),
+            # Artefacts saved before the feature list was stored were trained on the original 18 inputs.
+            features=data.get("features", LEGACY_MODEL_FEATURES),
         )
