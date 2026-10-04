@@ -265,7 +265,12 @@ def load_site_records(site_id: str, data_dir: str = "data", seed: int = 42) -> p
     if not os.path.exists(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         generate_site_cohort(SITE_BY_ID[site_id], seed=seed).to_csv(path, index=False)
-    return pd.read_csv(path)
+    records = pd.read_csv(path)
+    missing = [name for name in MODEL_FEATURES if name not in records]
+    if missing:
+        raise ValueError(f"{path} was built before the model used {', '.join(missing)}. Rebuild the site files: "
+                         "python -m scripts.build_adni_cohort for ADNI, or delete the sites folder for the synthetic cohort.")
+    return records
 
 
 def generate_demo_patients(num_patients: int = 10, seed: int = 7) -> List[Dict]:

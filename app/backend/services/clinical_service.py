@@ -23,7 +23,7 @@ from backend.core.database import get_connection
 from ml.data.cohort import FEATURE_BY_NAME, FEATURES
 from ml.data.preprocessing import MissingDataError
 from ml.explainability.shapley import plain_language_summary, rank_contributions, shapley_values
-from ml.model_registry import TASKS, LoadedModel, ModelRegistry
+from ml.model_registry import TASKS, LoadedModel, ModelRegistry, RegistryError
 
 # Values recorded per visit; sex and education live on the patient, age is derived.
 VISIT_FIELDS = [f.name for f in FEATURES if f.name not in ("age", "sex", "education_years")]
@@ -62,6 +62,17 @@ def load_model(entry: dict) -> LoadedModel:
     if entry["sha256"] not in _model_cache:
         _model_cache[entry["sha256"]] = registry().load(entry["version_id"])
     return _model_cache[entry["sha256"]]
+
+
+def rollback_model(task: str, actor: str, reason: str) -> Optional[dict]:
+    """Withdraw the active version of `task` and restore the one before it (FR-25); recorded in the audit log.
+    Returns the restored entry, or None when no earlier version passes its health check."""
+    reg = registry()
+    failed = reg.active(task)
+    restored = reg.rollback(task, actor, reason)
+    audit.record(actor, "model_rolled_back", failed["version_id"] if failed else None, task=task, reason=reason,
+                 restored=restored["version_id"] if restored else None)
+    return restored
 
 
 def validate_values(values: Dict[str, Optional[float]]) -> Dict[str, Optional[float]]:
@@ -256,7 +267,15 @@ def run_assessment(visit_id: int, user: dict, override_values: Optional[dict] = 
             notes.append("The progression model applies only to patients with a recorded MCI diagnosis.")
             continue
         try:
-            results[task] = _explain(load_model(entry), record)
+            model = load_model(entry)
+        except RegistryError as exc:  # the active artefact is missing or fails its integrity check
+            restored = rollback_model(task, "system", f"Active version could not be loaded: {exc}")
+            if restored is None:
+                notes.append(f"The active {task} model failed to load and was withdrawn; no earlier version is available.")
+                continue
+            model = load_model(restored)
+        try:
+            results[task] = _explain(model, record)
         except MissingDataError as exc:
             raise AssessmentUnavailable(f"Assessment refused: {exc}.") from exc
     if not results:

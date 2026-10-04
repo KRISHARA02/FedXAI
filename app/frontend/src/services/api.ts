@@ -16,6 +16,7 @@ import {
   VisitScans,
   Site,
   Stage,
+  Task,
   User,
   Values,
   Visit,
@@ -160,6 +161,8 @@ export const api = {
 
   modelVersions: () => request<ModelVersion[]>('/model-versions'),
   activate: (versionId: string) => post<ModelVersion>(`/model-versions/${versionId}/activate`),
+  rollback: (task: Task, reason: string) =>
+    post<{ withdrawn: ModelVersion; restored: ModelVersion | null }>(`/model-versions/rollback/${task}`, { reason }),
 
   audit: (limit = 200) => request<AuditEntry[]>(`/audit?limit=${limit}`),
   verifyAudit: () => request<{ intact: boolean; entries: number; first_broken_id: number | null }>('/audit/verify'),

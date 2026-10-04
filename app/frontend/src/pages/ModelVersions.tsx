@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Boxes, ChevronDown, ChevronRight, GitCompare } from 'lucide-react';
+import { Boxes, ChevronDown, ChevronRight, GitCompare, Undo2 } from 'lucide-react';
 import { api } from '../services/api';
 import { ModelVersion, Site, Task } from '../types';
 import { ErrorNotice, Loading, PageHeader, StatusPill } from '../components/Common';
@@ -22,7 +22,19 @@ const metricCell = (value: number | null | undefined, asPct = false) =>
   value === null || value === undefined ? NOT_RECORDED : asPct ? pct(value, 1) : fmt(value);
 
 const VersionStatus: React.FC<{ v: ModelVersion }> = ({ v }) =>
-  v.active ? <Badge tone="blue">Active</Badge> : v.status === 'released' ? <Badge tone="green">Released</Badge> : <Badge tone="red">Rejected</Badge>;
+  v.active ? <Badge tone="blue">Active</Badge>
+    : v.withdrawn ? <Badge tone="amber" title={v.withdrawn_reason}>Withdrawn</Badge>
+    : v.status === 'released' ? <Badge tone="green">Released</Badge> : <Badge tone="red">Rejected</Badge>;
+
+/** The version a rollback of the active version would restore, mirroring the registry: the version the active one
+ * replaced, else the newest earlier released version. The node also health-checks it before restoring it. */
+export const rollbackTarget = (versions: ModelVersion[], active: ModelVersion | undefined): ModelVersion | undefined => {
+  if (!active) return undefined;
+  const earlier = versions
+    .filter((v) => v.task === active.task && v.status === 'released' && !v.withdrawn && v.version < active.version)
+    .sort((a, b) => b.version - a.version);
+  return earlier.find((v) => v.version_id === active.replaced) ?? earlier[0];
+};
 
 // ---------------------------------------------------------------------------------------------
 // Site administrator
@@ -45,6 +57,8 @@ const VersionDetails: React.FC<{ v: ModelVersion; names: Record<string, string> 
         ['Participating sites', cfg.site_ids.map((s) => names[s] || s).join(', ')],
         ['Max epsilon', maxEpsilon(v.metrics.sites) === null ? 'no DP' : fmt(maxEpsilon(v.metrics.sites), 2)],
         ['Activated', v.activated_at ? `${dateTime(v.activated_at)} by ${v.activated_by}` : 'Never'],
+        ...(v.restored_from ? [['Restored', `by rolling back ${v.restored_from}`] as [string, React.ReactNode]] : []),
+        ...(v.withdrawn ? [['Withdrawn', `${dateTime(v.withdrawn_at!)} by ${v.withdrawn_by}: ${v.withdrawn_reason}`] as [string, React.ReactNode]] : []),
       ]} />
       <div>
         <div className="kv-label">SHA-256</div>
@@ -134,6 +148,8 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
   const [picked, setPicked] = useState<Partial<Record<Task, string[]>>>({});
   const [comparing, setComparing] = useState<Task | null>(null);
   const [pending, setPending] = useState<ModelVersion | null>(null);
+  const [rollingBack, setRollingBack] = useState<Task | null>(null);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -164,6 +180,25 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
     }
   };
 
+  const confirmRollback = async () => {
+    if (!rollingBack) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { withdrawn, restored } = await api.rollback(rollingBack, reason.trim());
+      setMessage(restored
+        ? `${withdrawn.version_id} was withdrawn. ${restored.version_id} is the active ${TASK_LABELS[rollingBack]} model again.`
+        : `${withdrawn.version_id} was withdrawn. No earlier version passed its health check, so no ${TASK_LABELS[rollingBack]} model is active.`);
+      setRollingBack(null);
+      setReason('');
+      reload();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <ErrorNotice error={error} />
@@ -182,6 +217,7 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
         const active = activeFor(task);
         const metric = headlineMetric(task);
         const chosen = picked[task] || [];
+        const restoreTo = rollbackTarget(list, active);
         const pair = chosen.map((id) => list.find((v) => v.version_id === id)).filter((v): v is ModelVersion => !!v)
           .sort((x, y) => x.version - y.version);
         return (
@@ -191,12 +227,20 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
                 <h2>{TASK_TITLES[task]}</h2>
                 <span className="small secondary">Active: {active ? <span className="mono">{active.version_id}</span> : 'none'}</span>
               </div>
+              <div className="row" style={{ gap: '0.4rem' }}>
+              {active && (
+                <button className="btn btn-small" disabled={!restoreTo} onClick={() => { setMessage(null); setRollingBack(task); }}
+                        title={restoreTo ? `Withdraw ${active.version_id} and restore ${restoreTo.version_id}` : 'There is no earlier released version to restore'}>
+                  <Undo2 size={14} /> Roll back {active.version_id}
+                </button>
+              )}
               {list.length > 1 && (
                 <button className="btn btn-small" disabled={pair.length !== 2} onClick={() => setComparing(task)}
                         title="Tick two versions to compare them">
                   <GitCompare size={14} /> Compare {pair.length === 2 ? `${pair[0].version_id} / ${pair[1].version_id}` : 'versions'}
                 </button>
               )}
+              </div>
             </div>
             {list.length === 0 ? (
               <EmptyState title="No versions yet">A version is stored when a federated training run for this task finishes.</EmptyState>
@@ -234,6 +278,7 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
                             <td className="nowrap">
                               <VersionStatus v={v} />
                               {v.active && v.activated_by && <span className="sub">by {v.activated_by}</span>}
+                              {v.withdrawn && v.withdrawn_by && <span className="sub">by {v.withdrawn_by}</span>}
                             </td>
                             <td className="right nowrap">
                               <div className="row" style={{ gap: '0.4rem', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
@@ -242,7 +287,7 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
                                 </button>
                                 {v.status === 'released' && !v.active && (
                                   <button className="btn btn-small btn-primary" onClick={() => { setMessage(null); setPending(v); }}>
-                                    {isRollBack(v) ? 'Roll back' : 'Activate'}
+                                    {isRollBack(v) ? 'Restore' : 'Activate'}
                                   </button>
                                 )}
                               </div>
@@ -261,6 +306,34 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
         );
       })}
 
+      {rollingBack && (() => {
+        const current = activeFor(rollingBack)!;
+        const target = rollbackTarget(versions, current);
+        return (
+          <ConfirmDialog
+            title={`Roll back ${current.version_id}?`}
+            confirmLabel={target ? `Withdraw and restore ${target.version_id}` : 'Withdraw'}
+            busy={busy}
+            confirmDisabled={reason.trim().length < 3}
+            onCancel={() => { setRollingBack(null); setReason(''); setError(null); }}
+            onConfirm={confirmRollback}
+          >
+            <p className="small secondary">
+              {current.version_id} will be withdrawn and {target ? <>{target.version_id} becomes the active {TASK_LABELS[rollingBack]} model</> : 'no model will be active'} on
+              this node. The node checks that {target ? target.version_id : 'the version'} loads and answers correctly first; if it does not, the next
+              earlier released version is used. A withdrawn version is never restored automatically, but you can activate it again from this list.
+              Earlier assessments keep the version they were made with.
+            </p>
+            <label className="field">
+              Reason (recorded in the audit log)
+              <textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)}
+                        placeholder="For example: risk scores out of line with clinical findings since the update" />
+            </label>
+            <ErrorNotice error={error} />
+          </ConfirmDialog>
+        );
+      })()}
+
       {pending && (() => {
         const current = activeFor(pending.task);
         const metric = headlineMetric(pending.task);
@@ -270,8 +343,8 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
         );
         return (
           <ConfirmDialog
-            title={`${rollBack ? 'Roll back to' : 'Activate'} ${pending.version_id}?`}
-            confirmLabel={rollBack ? `Roll back to ${pending.version_id}` : `Activate ${pending.version_id}`}
+            title={`${rollBack ? 'Restore' : 'Activate'} ${pending.version_id}?`}
+            confirmLabel={rollBack ? `Restore ${pending.version_id}` : `Activate ${pending.version_id}`}
             busy={busy}
             onCancel={() => { setPending(null); setError(null); }}
             onConfirm={confirm}
@@ -281,7 +354,7 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
               Earlier assessments keep the version they were made with. The change is recorded in the audit log and can be reversed.
             </p>
             <table className="table compare-table">
-              <thead><tr><th /><th>Current active</th><th>{rollBack ? 'Roll back to' : 'New version'}</th></tr></thead>
+              <thead><tr><th /><th>Current active</th><th>{rollBack ? 'Restore' : 'New version'}</th></tr></thead>
               <tbody>
                 {row('Version', (v) => <span className="mono">{v.version_id}</span>)}
                 {row(METRIC_LABELS[metric], (v) => <span className="mono">{fmt(v.metrics.consortium[metric])}</span>)}
@@ -327,6 +400,11 @@ const ActiveModelCard: React.FC<{ task: Task; versions: ModelVersion[] }> = ({ t
         </div>
         <Badge tone="blue">Active</Badge>
       </div>
+      {active.restored_from && (
+        <div className="notice notice-warn">
+          {active.restored_from} was withdrawn on {date(active.activated_at!)}; this node went back to {active.version_id}.
+        </div>
+      )}
       <KeyValues items={[
         ['Task', TASK_LABELS[task]],
         ['Last updated', date(active.activated_at || active.created_at)],
@@ -372,7 +450,11 @@ const ClinicianVersions: React.FC<{ versions: ModelVersion[] }> = ({ versions })
                     <td className="secondary">{TASK_LABELS[v.task]}</td>
                     <td className="nowrap">{date(v.created_at)}</td>
                     <td className="num">{METRIC_LABELS[headlineMetric(v.task)]} {fmt(v.metrics.consortium[headlineMetric(v.task)])}</td>
-                    <td>{v.active ? <Badge tone="blue">Active</Badge> : <StatusPill status="released" label="Previous version" />}</td>
+                    <td>
+                      {v.active ? <Badge tone="blue">Active</Badge>
+                        : v.withdrawn ? <Badge tone="amber" title={v.withdrawn_reason}>Withdrawn</Badge>
+                        : <StatusPill status="released" label="Previous version" />}
+                    </td>
                   </tr>
                 ))}
               </tbody>

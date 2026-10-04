@@ -387,7 +387,7 @@ details > summary { cursor: pointer; }
 .sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
 .sec-tile.wide { grid-column: 1 / -1; }
 .timeline-icon.a-training_completed, .timeline-icon.a-model_activated { background: var(--green); }
-.timeline-icon.a-egress_blocked, .timeline-icon.a-training_failed, .timeline-icon.a-login_failed { background: var(--red); }
+.timeline-icon.a-egress_blocked, .timeline-icon.a-training_failed, .timeline-icon.a-model_rolled_back, .timeline-icon.a-login_failed { background: var(--red); }
 .topbar-inner { max-width: 1560px; }
 .nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .admin-right .table th, .admin-right .table td { padding-left: 0.35rem; padding-right: 0.35rem; }

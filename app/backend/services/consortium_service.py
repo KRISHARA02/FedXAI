@@ -243,7 +243,8 @@ class ConsortiumService:
             self._save(run)
 
     def _activate_latest(self, run: dict) -> None:
-        """A scheduled run that passed the release gate becomes the active version."""
+        """A scheduled run that passed the release gate becomes the active version. If the new version
+        then fails its health check, it is withdrawn and the previous version is restored."""
         reg = clinical_service.registry()
         version_id = run["model_version"]
         previous = reg.active(run["config"]["task"])
@@ -256,6 +257,13 @@ class ConsortiumService:
             run["auto_activated"] = True
         audit.record("scheduler", "model_activated", version_id,
                      previous=previous["version_id"] if previous else None, sha256=entry["sha256"])
+        try:
+            reg.health_check(version_id)
+        except RegistryError as exc:
+            restored = clinical_service.rollback_model(run["config"]["task"], "scheduler", f"Health check after activation failed: {exc}")
+            with self._lock:
+                run["auto_rolled_back"] = True
+                run["active_version"] = restored["version_id"] if restored else None
 
     # --- monthly schedule -----------------------------------------------------------------
     def schedule(self) -> List[dict]:

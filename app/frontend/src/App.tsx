@@ -26,12 +26,15 @@ const ADMIN_NAV: Array<{ id: Page; label: string; icon: React.ReactNode }> = [
   { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
 ];
 
-// Clinicians see the clinical workflow only; training metrics, versions and the audit log stay with administrators.
+// Clinicians see the clinical workflow plus read-only views of the hospitals and the model in use;
+// training, activation, rollback and the audit log stay with administrators.
 const CLINICIAN_NAV: typeof ADMIN_NAV = [
   { id: 'overview', label: 'Overview', icon: <Home size={15} /> },
   { id: 'patients', label: 'Patients', icon: <Users size={15} /> },
   { id: 'assessments', label: 'Assessments', icon: <ClipboardCheck size={15} /> },
   { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
+  { id: 'sites', label: 'Sites', icon: <Server size={15} /> },
+  { id: 'models', label: 'Model versions', icon: <Boxes size={15} /> },
 ];
 
 export const App: React.FC = () => {

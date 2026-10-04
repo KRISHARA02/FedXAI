@@ -368,7 +368,8 @@ interactive docs at `http://localhost:8000/docs`):
 | GET | `/assessments/{id}/report` | any | HTML report download |
 | GET | `/consortium/sites`, `/consortium/runs`, `/consortium/runs/{id}` | any | Sites and runs |
 | POST | `/consortium/runs`, `/consortium/runs/{id}/stop` | ADMIN | Start / stop training |
-| GET | `/model-versions`; POST `/model-versions/{id}/activate` | any / ADMIN | Registry; activate or roll back |
+| GET | `/model-versions`; POST `/model-versions/{id}/activate` | any / ADMIN | Registry; activate or restore an earlier version |
+| POST | `/model-versions/rollback/{task}` (`{"reason": ...}`) | ADMIN | Withdraw the active version and restore the one it replaced |
 | GET | `/audit`, `/audit/verify` | ADMIN | Audit log and chain check |
 
 Errors use FastAPI's `{"detail": "..."}` format: 400 invalid value, 401 not signed in, 403
@@ -383,7 +384,12 @@ assessment refused or withheld.
    results, gain over training alone, recall by education band and sex, epsilon, release-gate
    checks.
 3. In *Model versions* they **activate** the released version. Assessments use it from then on.
-   Any earlier released version can be restored with *Roll back*.
+   Any earlier released version can be restored with *Restore*. If the active version fails in
+   use, *Roll back* withdraws it (with a reason recorded in the audit log) and restores the version it
+   replaced, after checking that version still loads and answers. The node does the same on its own
+   when a version activated by the monthly scheduler fails its health check, or when the active
+   artefact can no longer be loaded during an assessment. A withdrawn version is never restored
+   automatically. Clinicians see Sites and Model versions read-only, including any withdrawal.
 4. **Clinician signs in**, opens *Patients*, registers a patient or picks one, and records a visit
    (measurements with units; anything not measured is left blank).
 5. On the assessment screen they **run the assessment**. The left pane shows the estimate,
@@ -487,6 +493,7 @@ The structured-feature pipeline is covered by these files:
 | `test_egress_guard.py` | Allow-list accepts valid payloads and rejects nine kinds of leak, and calibration payloads that could carry more; canary identifiers never appear in recorded traffic |
 | `test_federated_scaffold.py` | SCAFFOLD equals FedAvg in round 1 and differs after; sample-weighted aggregation; payload contents; vectorised per-patient gradients equal one backward pass per patient; accountant behaviour; release gate rejects non-DP models and compares against the active version |
 | `test_calibration.py` | Calibration fitted from site sums equals pooled maximum likelihood (Platt and temperature); the threshold meets specificity 0.70 on pooled validation counts; Brier and calibration error; a run keeps training, validation and test apart and stores the calibration in the artefact |
+| `test_rollback.py` | Roll back restores the replaced version, skips versions that fail their health check, never restores a withdrawn one and withdraws the failed version even with nothing to restore; administrators only, reason required; the scheduler rolls back a version that fails after activation; an artefact that no longer loads is rolled back during an assessment |
 | `test_shap_and_registry.py` | Shapley values match the closed form for a linear model, add up and are deterministic; a measurement nobody has gets no credit; activation and roll back; rejected versions cannot be activated; tampered or wrongly signed artefacts are refused; artefacts hold no patient data; two nodes give identical output |
 | `test_adni_cohort.py` | ADNI builder on hand-made ADNI-shaped tables: 24-month labels, baseline matching and screening window, "not done" codes, Elecsys clipping, failed segmentations, FreeSurfer calibration, MoCA scored from items, whole sites per node |
 | `test_clinical_api.py` | Sign-in required; role checks; full assessment workflow under 5 s; what-if stores nothing; missing-data refusal; range validation; no result without explanation; audit chain detects an edit |
@@ -517,7 +524,7 @@ The tests of the earlier research track's modules also still pass.
 * SQLite without encryption at rest; no HTTPS configuration; no multi-factor login; accounts are
   created by script, and there is no account management screen.
 * Open security issues are tracked in `docs/security/REGISTER.md` (`python -m scripts.security_check`).
-* No scheduler for training rounds (FR-24), no FedNova, no secure aggregation.
+* No FedNova, no secure aggregation.
 
 ## 17. Future work
 

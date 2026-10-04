@@ -117,10 +117,12 @@ export const ConfirmDialog: React.FC<{
   title: string;
   confirmLabel: string;
   busy?: boolean;
+  /** Keeps the confirm button disabled, e.g. until a required reason is entered. */
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   children: React.ReactNode;
-}> = ({ title, confirmLabel, busy, onConfirm, onCancel, children }) => {
+}> = ({ title, confirmLabel, busy, confirmDisabled, onConfirm, onCancel, children }) => {
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     cancelRef.current?.focus();
@@ -135,7 +137,7 @@ export const ConfirmDialog: React.FC<{
         {children}
         <div className="dialog-actions">
           <button ref={cancelRef} className="btn" onClick={onCancel} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={onConfirm} disabled={busy}>{busy ? 'Working...' : confirmLabel}</button>
+          <button className="btn btn-primary" onClick={onConfirm} disabled={busy || confirmDisabled}>{busy ? 'Working...' : confirmLabel}</button>
         </div>
       </div>
     </div>

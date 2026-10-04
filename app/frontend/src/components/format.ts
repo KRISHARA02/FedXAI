@@ -70,6 +70,7 @@ export const ACTION_LABELS: Record<string, string> = {
   training_stop_requested: 'Stop requested',
   egress_blocked: 'Outbound payload blocked',
   model_activated: 'Model version activated',
+  model_rolled_back: 'Model version rolled back',
   remote_cycle_created: 'Team training cycle created',
   remote_package_downloaded: 'Model package downloaded',
   remote_update_received: 'Site update received',

@@ -286,6 +286,15 @@ export interface ModelVersion {
   active: boolean;
   activated_at: string | null;
   activated_by: string | null;
+  /** The version that was active before this one was activated. */
+  replaced?: string;
+  /** Set when a rollback withdrew this version; it is never restored automatically. */
+  withdrawn?: boolean;
+  withdrawn_at?: string;
+  withdrawn_by?: string;
+  withdrawn_reason?: string;
+  /** Set when this version was reactivated by rolling back the named version. */
+  restored_from?: string;
 }
 
 export interface AuditEntry {

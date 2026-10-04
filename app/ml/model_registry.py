@@ -12,8 +12,10 @@ whose hash or signature does not match fails. This is a shared-key signature,
 not a public-key one.
 
 Lifecycle per task: candidate -> released (passed the release gate) or
-rejected; a site administrator explicitly activates a released version and can
-roll back by activating any earlier released version.
+rejected; a released version becomes active when a site administrator or the
+monthly scheduler activates it. If the active version fails, `rollback` withdraws
+it and reactivates the version it replaced; any earlier released version can
+also be activated directly.
 """
 
 import hashlib
@@ -45,6 +47,10 @@ def next_version(latest: Optional[dict], major_release: bool) -> tuple:
         return 1, 0
     major, minor = latest.get("major", latest["version"]), latest.get("minor", 0)
     return (major + 1, 0) if major_release else (major, minor + 1)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 class RegistryError(Exception):
@@ -197,11 +203,56 @@ class ModelRegistry:
             if target["status"] != "released":
                 raise RegistryError(f"{version_id} did not pass the release gate and cannot be activated")
             self.verify(target)
+            current = next((e for e in entries if e["task"] == target["task"] and e["active"]), None)
+            if current is not None and current is not target:
+                target["replaced"] = current["version_id"]
             for entry in entries:
                 if entry["task"] == target["task"]:
                     entry["active"] = entry["version_id"] == version_id
-            target["activated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            target["activated_at"] = _now()
             target["activated_by"] = user
+            target["withdrawn"] = False  # an administrator may deliberately restore a withdrawn version
+            self._write_index(entries)
+            return target
+
+    def health_check(self, version_id: str) -> None:
+        """Raise RegistryError unless the version loads, passes its integrity check and scores its reference input."""
+        self._health_check(self.get(version_id))
+
+    def _health_check(self, entry: dict) -> None:
+        model = LoadedModel(entry, json.loads(self.verify(entry)))
+        probs = model.predict(model.reference[None, :])
+        if probs.shape != (1, len(model.class_names)) or not np.all(np.isfinite(probs)) or abs(float(probs.sum()) - 1) > 1e-3:
+            raise RegistryError(f"{entry['version_id']} returned invalid probabilities for its reference input")
+
+    def rollback(self, task: str, user: str, reason: str) -> Optional[dict]:
+        """Withdraw the active version and reactivate the one it replaced.
+
+        If that version is missing, withdrawn or fails its health check, the newest earlier released version
+        that passes is used instead. Returns the reactivated entry, or None when no earlier version passes:
+        the failed version is withdrawn anyway and the task has no active model until a new one is activated.
+        """
+        with self._lock:
+            entries = self._read_index()
+            current = next((e for e in entries if e["task"] == task and e["active"]), None)
+            if current is None:
+                raise RegistryError(f"No active {task} model to roll back")
+            earlier = sorted((e for e in entries if e["task"] == task and e["status"] == "released"
+                              and not e.get("withdrawn") and e["version"] < current["version"]),
+                             key=lambda e: e["version"], reverse=True)
+            earlier.sort(key=lambda e: e["version_id"] != current.get("replaced"))  # the replaced version first
+            target = None
+            for candidate in earlier:
+                try:
+                    self._health_check(candidate)
+                except RegistryError:
+                    continue
+                target = candidate
+                break
+            now = _now()
+            current.update(active=False, withdrawn=True, withdrawn_at=now, withdrawn_by=user, withdrawn_reason=reason)
+            if target is not None:
+                target.update(active=True, activated_at=now, activated_by=user, restored_from=current["version_id"])
             self._write_index(entries)
             return target
 
