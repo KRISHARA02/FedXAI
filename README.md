@@ -574,7 +574,7 @@ FedXAI/
 │       └── model_registry.py
 │
 ├── data/                          datasets and node runtime data (database, site records, registry, runs)
-├── docs/                          PROJECT_REPORT.md (+ PDF), REQUIREMENTS.md, SRS_GAP_ANALYSIS.md
+├── docs/                          ARCHITECTURE.md, PROJECT_REPORT.md (+ PDF), REQUIREMENTS.md, SRS_GAP_ANALYSIS.md
 │   └── security/                  security register (REGISTER.md + PDF); check with python -m scripts.security_check
 ├── scripts/                       command-line tools: compare_aggregation, tune_dp, explain_global, build_adni_cohort,
 │                                  create_user, ui_smoke_test, generate_pdf, verify_setup + legacy scripts
