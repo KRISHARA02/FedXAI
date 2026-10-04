@@ -1,6 +1,7 @@
-"""Render PROJECT_REPORT.md to FedXAI_Project_Report.pdf with a headless Chrome/Edge/Chromium.
+"""Render a Markdown file to PDF with a headless Chrome/Edge/Chromium.
 
-Usage:  python scripts/generate_pdf.py
+Usage:  python scripts/generate_pdf.py                      # docs/PROJECT_REPORT.md -> docs/FedXAI_Project_Report.pdf
+        python scripts/generate_pdf.py <input.md> <output.pdf>  # e.g. the security register
 Set CHROMIUM_PATH if the browser is not found automatically.
 
 Only the Markdown the report uses is supported: headings, paragraphs, bullet and numbered
@@ -12,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 CSS = """
@@ -99,10 +101,11 @@ def find_browser() -> str:
 
 def main() -> None:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, "PROJECT_REPORT.md"), encoding="utf-8") as f:
+    src = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(root, "docs", "PROJECT_REPORT.md")
+    pdf_path = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(root, "docs", "FedXAI_Project_Report.pdf")
+    with open(src, encoding="utf-8") as f:
         body = markdown_to_html(f.read())
     page = f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body>{body}</body></html>"
-    pdf_path = os.path.join(root, "FedXAI_Project_Report.pdf")
     with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False, encoding="utf-8") as tmp:
         tmp.write(page)
     try:

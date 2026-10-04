@@ -8,9 +8,9 @@ import pandas as pd
 import pytest
 
 from ml.data.cohort import MODEL_FEATURES
-from ml.explainability.shapley import shapley_values
+from ml.explainability.shapley import plain_language_summary, shapley_values
 from ml.federated.federation import FederationConfig, run_federation
-from ml.model_registry import IntegrityError, ModelRegistry, RegistryError
+from ml.model_registry import IntegrityError, ModelRegistry, RegistryError, next_version
 
 
 def test_shapley_matches_closed_form_for_linear_model():
@@ -30,6 +30,17 @@ def test_shapley_adds_up_and_is_deterministic():
     assert np.array_equal(phi, shapley_values(predict, x, ref, groups))
 
 
+def test_plain_language_summary_is_short_and_honest_about_missing_data():
+    c = lambda label, value, contribution: {"label": label, "value": value, "display_value": str(value), "contribution": contribution}
+    contributions = [c("Plasma p-tau217", None, -0.097), c("Ventricular volume", 66.3, 0.074), c("Age", 85, -0.070),
+                     c("Hippocampal volume", 5.4, 0.065), c("MMSE", 26, -0.0004)]
+    text = plain_language_summary("MCI - elevated risk", 0.30, 0.14, contributions)
+    assert "30%" in text and "above the model's decision threshold of 14%" in text
+    assert "higher: Ventricular volume (66.3) and Hippocampal volume (5.4)" in text and "lower: Age (85)" in text
+    assert "1 of 5 inputs were not measured (Plasma p-tau217)" in text and "not a clinical finding" in text
+    assert "confidence" not in text and "Plasma p-tau217 (" not in text  # a missing input is never called a driver
+
+
 @pytest.fixture(scope="module")
 def registry_with_model(site_records, tmp_path_factory):
     registry = ModelRegistry(str(tmp_path_factory.mktemp("registry")), signing_key="test-key")
@@ -42,11 +53,25 @@ def test_activation_and_rollback(registry_with_model, site_records):
     registry.activate(v1, "admin")
     report = run_federation(FederationConfig(rounds=2, seed=7), site_records, registry, compare_local_only=False).report
     v2 = report["model_version"]
+    assert v2 == "progression-v1.1"  # a manual run between cycles is a minor version too
     if report["model_status"] == "released":
         registry.activate(v2, "admin")
         assert registry.active("progression")["version_id"] == v2
     registry.activate(v1, "admin")  # roll back
     assert registry.active("progression")["version_id"] == v1
+
+
+def test_versions_are_numbered_major_minor(registry_with_model):
+    # The first model of a task is 1.0; each cycle raises the minor number; the December cycle starts the next major.
+    assert next_version(None, False) == (1, 0)
+    assert next_version({"version": 3, "major": 1, "minor": 10}, False) == (1, 11)
+    assert next_version({"version": 12, "major": 1, "minor": 11}, True) == (2, 0)
+    assert next_version({"version": 13, "major": 2, "minor": 0}, False) == (2, 1)
+    assert next_version({"version": 6}, False) == (6, 1)  # entries from before major.minor count as 6.0
+
+    registry, first = registry_with_model
+    entry = registry.get(first)
+    assert first == "progression-v1.0" and (entry["major"], entry["minor"]) == (1, 0)
 
 
 def test_rejected_version_cannot_be_activated(registry_with_model, site_records):
