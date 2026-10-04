@@ -26,15 +26,12 @@ const ADMIN_NAV: Array<{ id: Page; label: string; icon: React.ReactNode }> = [
   { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
 ];
 
-// Clinicians see the clinical workflow plus read-only views of the hospitals and the model in use;
-// training, activation, rollback and the audit log stay with administrators.
+// Clinicians see the clinical workflow only; sites, training, model versions and the audit log stay with administrators.
 const CLINICIAN_NAV: typeof ADMIN_NAV = [
   { id: 'overview', label: 'Overview', icon: <Home size={15} /> },
   { id: 'patients', label: 'Patients', icon: <Users size={15} /> },
   { id: 'assessments', label: 'Assessments', icon: <ClipboardCheck size={15} /> },
   { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
-  { id: 'sites', label: 'Sites', icon: <Server size={15} /> },
-  { id: 'models', label: 'Model versions', icon: <Boxes size={15} /> },
 ];
 
 export const App: React.FC = () => {
@@ -74,14 +71,16 @@ export const App: React.FC = () => {
     content = <TrainingPage isAdmin={isAdmin} onOpenVersions={() => navigate('models')} />;
   } else if (page === 'general' && isAdmin) {
     content = <GeneralModelPage onNavigate={navigate} />;
-  } else if (page === 'sites') {
+  } else if (page === 'sites' && isAdmin) {
     content = <SitesPage isAdmin={isAdmin} />;
-  } else if (page === 'models') {
+  } else if (page === 'models' && isAdmin) {
     content = <ModelVersionsPage isAdmin={isAdmin} />;
   } else if (page === 'reports') {
     content = <ReportsPage isAdmin={isAdmin} />;
-  } else {
+  } else if (isAdmin) {
     content = <OverviewPage user={user} onNavigate={navigate} />;
+  } else {
+    content = <ClinicianOverview user={user} onNavigate={navigate} onOpenPatient={openPatient} />;
   }
 
   return (

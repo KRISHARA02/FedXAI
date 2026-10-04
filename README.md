@@ -389,7 +389,7 @@ assessment refused or withheld.
    replaced, after checking that version still loads and answers. The node does the same on its own
    when a version activated by the monthly scheduler fails its health check, or when the active
    artefact can no longer be loaded during an assessment. A withdrawn version is never restored
-   automatically. Clinicians see Sites and Model versions read-only, including any withdrawal.
+   automatically. Sites and Model versions are for site administrators only.
 4. **Clinician signs in**, opens *Patients*, registers a patient or picks one, and records a visit
    (measurements with units; anything not measured is left blank).
 5. On the assessment screen they **run the assessment**. The left pane shows the estimate,
