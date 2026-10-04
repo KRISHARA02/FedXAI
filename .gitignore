@@ -27,8 +27,8 @@ ENV/
 env/
 
 # Node / Frontend
-frontend/node_modules/
-frontend/dist/
+app/frontend/node_modules/
+app/frontend/dist/
 node_modules/
 
 # Environment variables & secrets
@@ -66,5 +66,19 @@ data/sites/
 data/registry/
 data/runs/
 
-# Real ADNI tables (data use agreement; never commit)
+# Real ADNI tables and scans (data use agreement; never commit)
 data/adni/
+data/adni_mri/
+
+# Patients' MRI scans stay on the node
+data/scans/
+
+# Runtime data added later (models from before a registry reset, team-cycle uploads, local settings)
+data/archive/
+data/remote_cycles/
+data/jobs/
+data/calibration/
+data/hospitals.json
+
+# Local run setup for this machine (WSL paths)
+.claude/

@@ -18,7 +18,7 @@ import torch
 import torch.nn as nn
 from sklearn.metrics import classification_report, f1_score, accuracy_score
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app")))
 
 from ml.config.config import load_config
 from ml.data.real_adni_dataset import RealADNIDataset
@@ -47,6 +47,8 @@ def train_real_adni_model(
     logger.info(f"Dataset path: {csv_path}")
     logger.info(f"Hyperparameters: Epochs={epochs}, BatchSize={batch_size}, LR={lr}, Seed={seed}")
 
+    if model_type == "multimodal" and not mri_dir:
+        raise ValueError("Multimodal training needs --mri-dir; without it RealADNIDataset generates fake, label-dependent MRI volumes.")
     if not os.path.exists(csv_path):
         raise FileNotFoundError(f"ADNI CSV not found at {csv_path}. Run scripts/prepare_adni_dataset.py first.")
 
@@ -113,10 +115,7 @@ def train_real_adni_model(
         model = MultimodalFusionModel(
             mri_encoder=mri_model.encoder,
             clinical_encoder=clinical_model.encoder,
-            mri_dim=128,
-            clinical_dim=32,
             num_classes=num_classes,
-            fusion_type="concat",
         )
         optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
         trainer = MultimodalTrainer(

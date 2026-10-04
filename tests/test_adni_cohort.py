@@ -1,4 +1,4 @@
-"""Real-ADNI cohort builder (ml/data/adni.py) on a small hand-made set of ADNI-shaped tables."""
+"""Real-ADNI cohort builder (app/ml/data/adni.py) on a small hand-made set of ADNI-shaped tables."""
 
 import numpy as np
 import pandas as pd
@@ -54,8 +54,7 @@ def adni_dir(tmp_path_factory):
         csf.append({"RID": rid, "VISCODE2": "bl", "EXAMDATE": _date(0), "ABETA42": 2500.0, "TAU": 300.0, "PTAU": 25.0})
         row = {"RID": rid, "EXAMDATE": _date(0, 10), "OVERALLQC": "Pass", "TEMPQC": "Pass", "VENTQC": "Pass"}
         row.update({c: 1000.0 + rng.rand() * 100 for c in FS_COLUMNS})
-        row.update({"ST10CV": 1_500_000.0 * (0.9 if phase == "ADNI1" else 1.0), "ST155SV": 900_000.0,
-                    "ST19SV": 230_000.0, "ST78SV": 230_000.0, "ST20SV": 220_000.0, "ST79SV": 220_000.0})
+        row.update({"ST10CV": 1_500_000.0 * (0.9 if phase == "ADNI1" else 1.0), "ST155SV": 900_000.0})
         if rid == 5:
             row["ST10CV"] = 5_000_000.0  # failed segmentation
         fs[FS_TABLE[phase]].append(row)
@@ -69,12 +68,7 @@ def adni_dir(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def cohort(adni_dir):
-    import ml.data.adni as adni
-    saved, adni.MIN_CALIBRATION_SCANS = adni.MIN_CALIBRATION_SCANS, 3  # the fixture has 4 CN scans per release
-    try:
-        return build_baseline_cohort(adni_dir).set_index("rid")
-    finally:
-        adni.MIN_CALIBRATION_SCANS = saved
+    return build_baseline_cohort(adni_dir).set_index("rid")
 
 
 def test_conversion_labels_use_the_24_month_window(cohort):

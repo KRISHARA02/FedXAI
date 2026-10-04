@@ -60,13 +60,13 @@ Full table with evidence: [docs/SRS_GAP_ANALYSIS.md](docs/SRS_GAP_ANALYSIS.md#5-
  React UI (clinician / site administrator)
       |  HTTPS JSON, bearer session token
       v
- FastAPI node (backend/app)  ---------------------------------------------+
+ FastAPI node (app/backend)  ---------------------------------------------+
    routes: auth, overview, patients/visits/assessments, consortium,       |
            model-versions, audit                                          |
    services: clinical_service      consortium_service                     |
       |    (assessment on this node)     |  (training runs, background)   |
       v                                  v                                |
- SQLite node DB                  Aggregation server (ml/federated)        |
+ SQLite node DB                  Aggregation server (app/ml/federated)        |
  users, sessions, patients,        |  global model + SCAFFOLD control c   |
  visits, assessments, audit_log    |                                      |
                                    v                                      |
@@ -89,32 +89,30 @@ microservices or external services.
 
 | Module | Responsibility |
 |---|---|
-| `ml/data/cohort.py` | The 20 structured parameters of PRD 4.3 (units, ranges, required flags); synthetic three-site cohort with scanner bias, cognitive reserve, missing values and 24-month conversion labels; synthetic demo patients |
-| `ml/data/adni.py` | Real ADNI baseline cohort from the ADNIMERGE2 tables: feature mapping (FreeSurfer 7 volumes, Fujirebio plasma p-tau217), 24-month conversion labels, FreeSurfer calibration, whole ADNI sites grouped into the three nodes |
-| `ml/data/preprocessing.py` | ICV adjustment; ComBat-style site harmonisation (age and sex effects kept); standardisation; missing-value flags; missing-data refusal. Fitted from per-site sums only |
-| `ml/models/tabular_mlp.py` | One-hidden-layer MLP (32 units), no BatchNorm |
-| `ml/federated/federation.py` | Site nodes, local training (FedAvg / FedProx / SCAFFOLD, optional DP-SGD), aggregation, per-site evaluation, fairness counts, local-only comparison, release gate |
-| `ml/federated/egress.py` | Allow-list check of every payload before it leaves a site |
-| `ml/federated/privacy.py` | `dp_sgd_epsilon`: Renyi-DP accountant for DP-SGD (plus the older update-noise functions) |
-| `ml/explainability/shapley.py` | Shapley values by sampled feature orderings; ranking; plain-language summary |
-| `ml/evaluation/clinical_metrics.py` | PR-AUC, recall at specificity 0.70, balanced accuracy, recall per education band and sex |
-| `ml/evaluation/calibration.py` | Platt / temperature scaling fitted from site sums, the validation-chosen threshold, Brier score and calibration error |
-| `ml/model_registry.py` | Artefact storage, hashing, signing, release status, activation, roll back, verified loading |
-| `backend/app/core/` | Settings, SQLite schema, sessions and password hashing, audit chain, first-start seeding |
-| `backend/app/services/clinical_service.py` | Patients, visits, assessment (inference + SHAP), feedback, report |
-| `backend/app/services/consortium_service.py` | Sites overview, training runs in a background thread, run reports |
-| `frontend/src/pages/` | Overview, Patients, PatientWorkspace (assessment screen), Training, Sites, ModelVersions, Reports |
+| `app/ml/data/cohort.py` | The 20 structured parameters of PRD 4.3 (units, ranges, required flags); synthetic three-site cohort with scanner bias, cognitive reserve, missing values and 24-month conversion labels; synthetic demo patients |
+| `app/ml/data/adni.py` | Real ADNI baseline cohort from the ADNIMERGE2 tables: feature mapping, 24-month conversion labels, FreeSurfer calibration, whole ADNI sites grouped into the three nodes |
+| `app/ml/data/preprocessing.py` | ICV adjustment; ComBat-style site harmonisation (age and sex effects kept); standardisation; missing-value flags; missing-data refusal. Fitted from per-site sums only |
+| `app/ml/models/tabular_mlp.py` | One-hidden-layer MLP (32 units), no BatchNorm |
+| `app/ml/federated/federation.py` | Site nodes, local training (FedAvg / FedProx / SCAFFOLD, optional DP-SGD), aggregation, per-site evaluation, fairness counts, local-only comparison, release gate |
+| `app/ml/federated/egress.py` | Allow-list check of every payload before it leaves a site |
+| `app/ml/federated/privacy.py` | `dp_sgd_epsilon`: Renyi-DP accountant for DP-SGD (plus the older update-noise functions) |
+| `app/ml/explainability/shapley.py` | Shapley values by sampled feature orderings; ranking; plain-language summary |
+| `app/ml/evaluation/clinical_metrics.py` | PR-AUC, recall at specificity 0.70, balanced accuracy, recall per education band and sex |
+| `app/ml/evaluation/calibration.py` | Platt / temperature scaling fitted from site sums, the validation-chosen threshold, Brier score and calibration error |
+| `app/ml/model_registry.py` | Artefact storage, hashing, signing, release status, activation, roll back, verified loading |
+| `app/backend/core/` | Settings, SQLite schema, sessions and password hashing, audit chain, first-start seeding |
+| `app/backend/services/clinical_service.py` | Patients, visits, assessment (inference + SHAP), feedback, report |
+| `app/backend/services/consortium_service.py` | Sites overview, training runs in a background thread, run reports |
+| `app/frontend/src/pages/` | Overview, Patients, PatientWorkspace (assessment screen), Training, Sites, ModelVersions, Reports |
 
-**Earlier research track (kept, not used by the clinical interface).** The 3D-MRI CNN,
-clinical/MRI fusion model, Grad-CAM, the FedAvg coordinator with gRPC transport, and their
-REST endpoints (`/api/training`, `/api/federated`, `/api/explainability`, `/api/models`,
-`/api/datasets`, `/api/status`) are unchanged. Raw MRI modelling is out of scope for version 1
-of the PRD (section 7.3), so these modules are not part of the product workflow. Their tests
-still run.
+**Earlier research track.** The 3D-MRI CNN, clinical/MRI fusion model, Grad-CAM and the FedAvg
+coordinator with gRPC transport remain as Python modules (`app/ml/`) with their tests, for the
+imaging work (Option B). Their REST endpoints and the email-OTP login were removed on 2026-10-03
+because they were open without a login (security register SEC-01 to SEC-05).
 
 ## 7. Federated learning workflow
 
-One training run (`run_federation` in `ml/federated/federation.py`). Each site splits its
+One training run (`run_federation` in `app/ml/federated/federation.py`). Each site splits its
 labelled patients 65 / 15 / 20 % into training, validation and test (stratified). Training uses
 only the first; calibration and the threshold only the second; every reported score only the
 third.
@@ -140,7 +138,7 @@ third.
    for staging) is fitted by Newton's method from each site's validation-loss gradient and
    Hessian, and the decision threshold is the lowest calibrated probability whose pooled
    validation specificity is at least 0.70, from per-threshold counts
-   (`ml/evaluation/calibration.py`). Sites then score their test patients and report the metrics,
+   (`app/ml/evaluation/calibration.py`). Sites then score their test patients and report the metrics,
    recall and specificity at that threshold, calibration error, and true-positive counts per
    education band and sex; each site's epsilon is computed; each site also trains a model on its
    own data alone for comparison.
@@ -167,7 +165,7 @@ with DP and +3 without. These are synthetic-data numbers.
 Built with `python -m scripts.build_adni_cohort` from the ADNIMERGE2 tables (download of
 2 Oct 2026): one baseline row per participant, 2,957 participants from 73 ADNI sites. Whole
 ADNI sites are grouped into the three nodes (1,478 / 986 / 493 participants from 30 / 26 / 17
-sites). Definitions are in `ml/data/adni.py`.
+sites). Definitions are in `app/ml/data/adni.py`.
 
 | ADNI phase | CN | MCI | AD | MCI converted by 24 m | MCI stable at 24 m | MCI, follow-up < 24 m |
 |---|---|---|---|---|---|---|
@@ -180,10 +178,8 @@ sites). Definitions are in `ml/data/adni.py`.
 
 The progression task uses the 929 MCI participants with a 24-month outcome (26.8 % converters,
 so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 29 % (scored from its items
-where ADNI left the total empty), CSF 46 %, MRI volumes 18 %, plasma p-tau217 62 % (Fujirebio
-Lumipulse; among the 929 labelled MCI participants 20 % have it). MRI volumes come from UCSF's
-FreeSurfer 7 reprocessing of all phases (UCSFFSX7), which covers 91 % of labelled MCI
-participants against 78 % with the older per-phase tables.
+where ADNI left the total empty), CSF 46 %, MRI volumes 35 %, plasma p-tau217 100 % (not in
+the extracted tables).
 
 Each site splits its labelled patients 65 / 15 / 20 % into training, validation and test.
 Default settings, 10 fresh seeds (10-19), test patients only (`python -m
@@ -192,20 +188,16 @@ same node training alone, in points.
 
 | Progression, PR-AUC | DP-SGD (epsilon <= 4.57) | Hospital A | Hospital B | Hospital C | No DP |
 |---|---|---|---|---|---|
-| **FedAvg (default)** | **0.694 +/- 0.052** | 0.686 (+2.3) | 0.690 (+10.6) | 0.725 (+13.5) | 0.727 +/- 0.057 |
-| FedProx | 0.693 +/- 0.052 | 0.686 (+2.2) | 0.690 (+10.6) | 0.724 (+13.4) | 0.727 +/- 0.057 |
-| SCAFFOLD | 0.691 +/- 0.072 | 0.689 (+2.6) | 0.676 (+9.1) | 0.732 (+14.2) | 0.721 +/- 0.062 |
+| **FedAvg (default)** | **0.700 +/- 0.047** | 0.704 (+1.6) | 0.678 (+9.6) | 0.739 (+12.6) | 0.726 +/- 0.056 |
+| FedProx | 0.700 +/- 0.048 | 0.704 (+1.7) | 0.678 (+9.6) | 0.739 (+12.6) | 0.725 +/- 0.056 |
+| SCAFFOLD | 0.694 +/- 0.064 | 0.688 (+0.0) | 0.672 (+9.0) | 0.764 (+15.2) | 0.726 +/- 0.057 |
 
-At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.69
-on test patients with DP (0.85 / 0.68 without). Staging (CN / MCI / AD, FedAvg, 5 seeds):
-balanced accuracy 0.799 +/- 0.020 with DP (epsilon <= 2.36).
+At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.70
+on test patients with DP (0.86 / 0.69 without). Staging (CN / MCI / AD, 5 seeds): balanced
+accuracy 0.802 +/- 0.017 with DP (epsilon <= 2.36) and 0.841 +/- 0.010 without; SCAFFOLD ties
+FedAvg there too.
 
-Adding FreeSurfer 7 volumes and plasma p-tau217 did not change overall accuracy (paired over the
-same 10 seeds: -0.007 PR-AUC with DP, p = 0.63; +0.001 without, p = 1.0). On the test patients
-who have a plasma value (about 40 per split, 11 converters) PR-AUC rose from 0.62 to 0.65 with
-DP and from 0.65 to 0.67 without, too few patients to call it a real gain.
-
-**How the defaults were chosen** (on the data before FreeSurfer 7 and plasma were added). `python -m scripts.tune_dp --data sites` tried 96
+**How the defaults were chosen.** `python -m scripts.tune_dp --data sites` tried 96
 combinations of algorithm, batch size, learning rate and clip norm, then rounds and local
 epochs for the best of them, each with the smallest noise that keeps every site's epsilon <= 5,
 ranked by validation PR-AUC over 5 seeds. On 10 fresh seeds the chosen setting (FedAvg, learning
@@ -222,12 +214,11 @@ DP the model overstated risk (mean estimate 40 % against 27 % observed; calibrat
 
 **Explanations** (`python -m scripts.explain_global --data sites`, 5 seeds, 935 test patients):
 the largest contributions come from ADAS-Cog 13, RAVLT immediate recall, FAQ, entorhinal volume
-and APOE e4, and all 15 measurements with a clear effect, plasma p-tau217 included, push the
-estimate in the direction the literature expects (for example a smaller hippocampus raises the
-risk). Under DP the order of the measurements varies between training runs (mean rank
-correlation 0.42; 0.77 without DP on the earlier data):
+and APOE e4, and all 14 measurements with a clear effect push the estimate in the direction the
+literature expects (for example a smaller hippocampus raises the risk). Under DP the order of
+the measurements varies between training runs (mean rank correlation 0.57; 0.77 without DP):
 the leading factors are stable, the order of the minor ones is not. The check found and fixed
-two problems: plasma p-tau217, then never measured, was blamed in every explanation because
+two problems: plasma p-tau217, never measured in ADNI, was blamed in every explanation because
 the SHAP reference treated every test as measured; and MoCA pointed the wrong way while ADNI's
 empty MoCA totals were ignored (now scored from the items: labelled MCI patients with a MoCA
 went from 17 % to 62 %).
@@ -274,7 +265,7 @@ SHAP describes what the model weighted. It does not establish medical causation.
 
 What is real and what is simulated:
 
-* **Egress guard (real, in code).** `ml/federated/egress.py` rejects any payload with unknown
+* **Egress guard (real, in code).** `app/ml/federated/egress.py` rejects any payload with unknown
   keys, strings, patient rows, arrays of an unexpected shape or non-finite values. Tests insert
   canary identifiers into all three cohorts and check that none appears in the recorded traffic.
 * **DP-SGD (real).** Per-patient clipping and Gaussian noise. Epsilon comes from the Renyi-DP
@@ -304,7 +295,7 @@ What is real and what is simulated:
 
 ## 11. Database and API
 
-**SQLite tables** (`backend/app/core/database.py`): `users`, `sessions` (token hash + expiry),
+**SQLite tables** (`app/backend/core/database.py`): `users`, `sessions` (token hash + expiry),
 `patients` (code, sex, birth year, education, consent flags), `visits` (date, recorded stage,
 measurements as JSON), `assessments` (inputs snapshot, result JSON, feedback), `audit_log`
 (hash chain).
@@ -365,17 +356,17 @@ git clone <repository-url> FedXAI && cd FedXAI
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                                    # optional; defaults work for development
-cd frontend && npm install && cd ..
+cd app/frontend && npm install && cd ../..
 ```
 
 ## 14. Running
 
 ```bash
 # Backend (creates data/fedxai_node.db, the synthetic cohorts and the demo accounts on first start)
-uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+uvicorn backend.main:app --app-dir app --host 127.0.0.1 --port 8000
 
 # Frontend (second terminal)
-cd frontend && npm run dev          # http://localhost:5173
+cd app/frontend && npm run dev      # http://localhost:5173
 ```
 
 Sign in as `admin` (site administrator) or `dr.rao` (clinician). The password is the value
@@ -390,7 +381,7 @@ Files) and put `ADNIMERGE2.tar.gz` in `download/`, then:
 
 ```bash
 pip install pyreadr
-python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz DXSUM REGISTRY PTDEMOG MMSE MOCA ADAS CDR FAQ NEUROBAT APOERES UPENNBIOMK_ROCHE_ELECSYS UCSFFSX UCSFFSX51 UCSFFSX6 UCSFFSX7 UPENN_PLASMA_FUJIREBIO_QUANTERIX
+python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz DXSUM REGISTRY PTDEMOG MMSE MOCA ADAS CDR FAQ NEUROBAT APOERES UPENNBIOMK_ROCHE_ELECSYS UCSFFSX UCSFFSX51 UCSFFSX6
 mkdir -p data/adni && unzip -o download/adni_tables.zip -d data/adni
 python -m scripts.build_adni_cohort           # writes data/sites/<node>/records.csv
 ```
@@ -400,6 +391,28 @@ harmonisation parameters and should not be used on ADNI records. Delete `data/si
 to the synthetic cohort. `data/adni/` and `data/sites/` are git-ignored: ADNI data must not be
 committed or shared outside the ADNI data use agreement.
 
+**MRI scans (imaging, step 1 of Option A).** In a patient's visit, *MRI scans → Upload scans* takes a
+.zip of the visit's DICOM files. They are converted to NIfTI with dcm2niix; T1 (MP-RAGE), FLAIR,
+T2-Star and PD/T2 series are kept, setup scans are dropped, and the raw DICOM is discarded. The
+images stay on the node in `data/scans/visit_<id>/` (git-ignored) and can be scrolled in three
+planes.
+
+**Brain volumes from the T1 scan (step 2).** *Measure brain volumes* runs
+[FastSurfer](https://github.com/Deep-MI/FastSurfer) on the visit's T1 scan (a few minutes on a GPU)
+and shows the hippocampus, entorhinal cortex, ventricle, whole-brain and intracranial volumes next to
+the visit's values; the clinician copies them in after checking. They are not yet calibrated to the
+FreeSurfer releases the model was trained on, and intracranial volume is estimated from the brain
+mask. FastSurfer runs on Linux; on Windows it runs inside WSL (no `sudo` needed, uses `uv`):
+
+```bash
+git clone --depth 1 --branch stable https://github.com/Deep-MI/FastSurfer.git ~/FastSurfer
+uv venv --python 3.12 ~/fastsurfer-env && source ~/fastsurfer-env/bin/activate
+cd ~/FastSurfer && uv pip compile --torch-backend=cu128 requirements.txt -o /tmp/fs.txt && uv pip sync --torch-backend=cu128 /tmp/fs.txt
+```
+
+Use `--torch-backend=cpu` without an NVIDIA GPU. Another setup can be used with
+`FEDXAI_FASTSURFER_CMD` (default on Windows: `wsl -e bash -lc "source ~/fastsurfer-env/bin/activate && ~/FastSurfer/run_fastsurfer.sh {args}"`).
+
 Other commands:
 
 ```bash
@@ -408,14 +421,14 @@ python -m scripts.compare_aggregation --seeds 10 --no-dp
 python -m scripts.compare_aggregation --data sites --task staging # on the ADNI nodes
 python -m scripts.tune_dp --data sites                            # DP settings within epsilon <= 5, ranked on validation
 python -m scripts.explain_global --data sites                     # what drives the model; direction and stability
-python scripts/generate_pdf.py                                    # PROJECT_REPORT.md -> FedXAI_Project_Report.pdf
+python scripts/generate_pdf.py                                    # docs/PROJECT_REPORT.md -> docs/FedXAI_Project_Report.pdf
 ```
 
 ## 15. Testing
 
 ```bash
-python -m pytest tests -q                  # 128 tests, about 50 s on a laptop CPU
-cd frontend && npx tsc --noEmit && npm run build
+python -m pytest -q                        # 129 tests, about 50 s on a laptop CPU (pytest.ini puts app/ on the path)
+cd app/frontend && npx tsc --noEmit && npm run build
 python -m scripts.ui_smoke_test            # browser walk-through; needs both servers and Playwright
 ```
 
@@ -431,14 +444,13 @@ The structured-feature pipeline is covered by these files:
 | `test_adni_cohort.py` | ADNI builder on hand-made ADNI-shaped tables: 24-month labels, baseline matching and screening window, "not done" codes, Elecsys clipping, failed segmentations, FreeSurfer calibration, MoCA scored from items, whole sites per node |
 | `test_clinical_api.py` | Sign-in required; role checks; full assessment workflow under 5 s; what-if stores nothing; missing-data refusal; range validation; no result without explanation; audit chain detects an edit |
 
-The 71 tests of the earlier research track also still pass.
+The tests of the earlier research track's modules also still pass.
 
 ## 16. Known limitations
 
 * **ADNI is one study, not three hospitals.** The ADNI results come from one protocol with
   central quality control, split by site; real hospitals differ more. Baseline features only;
-  plasma p-tau217 is measured for only 20 % of labelled MCI participants; MoCA and CSF are often
-  missing; most FreeSurfer 7 runs have no QC rating yet. FreeSurfer releases are put
+  plasma p-tau217 is absent; MoCA, CSF and MRI are often missing. FreeSurfer releases are put
   on one scale using cognitively normal participants of all nodes, a step done before the
   federation rather than inside it. The synthetic cohort remains the default for development.
 * **One process.** The hospitals are simulated in-process; there is no Flower, gRPC or network
@@ -448,7 +460,7 @@ The 71 tests of the earlier research track also still pass.
   target (0.70 on average over 10 seeds, single runs from 0.59 to 0.76). Per-site test sets
   are small, so the reported calibration error is noisy.
 * "Confidence" is a margin from the threshold, not a probability.
-* Under DP, explanations vary between training runs (rank correlation 0.42 across seeds): the
+* Under DP, explanations vary between training runs (rank correlation 0.57 across seeds): the
   leading factors are stable, the order of the minor ones is not.
 * The fairness gap is measured on small test groups (about 20 converters per education band) and
   is noisy.
@@ -456,9 +468,7 @@ The 71 tests of the earlier research track also still pass.
   model is not harmonised.
 * SQLite without encryption at rest; no HTTPS configuration; no multi-factor login; accounts are
   created by script, and there is no account management screen.
-* The legacy endpoints of the research track are still exposed. With `REQUIRE_AUTH=false` (the
-  default) they are open. The legacy email-OTP route returns the code in its response when SMTP is
-  not configured. The clinical interface does not use these endpoints.
+* Open security issues are tracked in `docs/security/REGISTER.md` (`python -m scripts.security_check`).
 * No scheduler for training rounds (FR-24), no FedNova, no secure aggregation.
 
 ## 17. Future work
@@ -473,37 +483,47 @@ In PRD order:
 6. Patient application: upload, OCR, confirmation, deletion, no risk figure (phase 8).
 7. Health assistant with safety router and a self-hosted language model (phase 11).
 8. Keycloak/OIDC with MFA, HTTPS, encryption at rest, scheduled rounds (phase 12).
-9. Retire the legacy 3D-MRI endpoints from the API.
+9. Close the open items of the security register (HTTPS, encryption at rest, MFA).
 
 ## Project structure
 
 ```text
 FedXAI/
-├── backend/app/
-│   ├── main.py                    FastAPI app, middleware, routers, first-start seeding
-│   ├── core/                      config, database, sessions, audit, seed, security (legacy tokens)
-│   ├── api/routes/                auth, overview, clinical, consortium, model_versions, audit_log
-│   │                              + legacy: training, federated, explainability, models, datasets, status, health
-│   ├── services/                  clinical_service, consortium_service + legacy services
-│   └── schemas/                   legacy Pydantic schemas
-├── ml/
-│   ├── data/                      cohort.py, preprocessing.py + legacy MRI datasets
-│   ├── models/                    tabular_mlp.py + legacy MRI / clinical / fusion networks
-│   ├── federated/                 federation.py, egress.py, privacy.py + legacy coordinator and gRPC transport
-│   ├── explainability/            shapley.py + legacy Grad-CAM / occlusion explainer
-│   ├── evaluation/                clinical_metrics.py, calibration.py, metrics.py
-│   └── model_registry.py
-├── frontend/src/
-│   ├── pages/                     Login, Overview, Patients, PatientWorkspace, Training, Sites, ModelVersions, Reports
-│   ├── components/                ShapChart, LineChart, RunReport, ValuesForm, Common, format
-│   ├── services/api.ts            typed API client and session storage
-│   └── types/index.ts
-├── scripts/                       compare_aggregation, tune_dp, explain_global, extract_adnimerge, build_adni_cohort,
-│                                  create_user, ui_smoke_test, generate_pdf + legacy scripts
+├── README.md                      you are here
+├── requirements.txt               Python dependencies
+├── pytest.ini                     test settings (adds app/ to the import path)
+├── .env.example                   environment variables
+│
+├── app/                           everything that runs: UI, API and ML engine
+│   ├── frontend/                  React + Vite UI
+│   │   └── src/
+│   │       ├── pages/             Login, Overview, Patients, PatientWorkspace, Training, Sites, ModelVersions, Reports
+│   │       ├── components/        ShapChart, LineChart, RunReport, ValuesForm, Common, format
+│   │       ├── services/api.ts    typed API client and session storage
+│   │       └── types/index.ts
+│   ├── backend/                   FastAPI API (import as `backend`)
+│   │   ├── main.py                app, middleware, routers, first-start seeding
+│   │   ├── api/routes/            auth, overview, clinical, consortium, model_versions, audit_log
+│   │   │                          + health
+│   │   ├── services/              clinical_service, consortium_service, scan_service (MRI)
+│   │   ├── core/                  config, database, sessions, audit, seed, security
+│   │   └── schemas/               health response
+│   └── ml/                        models and federated learning (import as `ml`)
+│       ├── config/                config loader + default.yaml
+│       ├── data/                  cohort.py, preprocessing.py + legacy MRI datasets
+│       ├── models/                tabular_mlp.py + legacy MRI / clinical / fusion networks
+│       ├── federated/             federation.py, egress.py, privacy.py + legacy coordinator and gRPC transport
+│       ├── explainability/        shapley.py + legacy Grad-CAM / occlusion explainer
+│       ├── evaluation/            clinical_metrics.py, calibration.py, metrics.py
+│       └── model_registry.py
+│
+├── data/                          datasets and node runtime data (database, site records, registry, runs)
+├── docs/                          PROJECT_REPORT.md (+ PDF), REQUIREMENTS.md, SRS_GAP_ANALYSIS.md
+│   └── security/                  security register (REGISTER.md + PDF); check with python -m scripts.security_check
+├── scripts/                       command-line tools: compare_aggregation, tune_dp, explain_global, build_adni_cohort,
+│                                  create_user, ui_smoke_test, generate_pdf, verify_setup + legacy scripts
 ├── tests/                         pytest suite
-├── docs/SRS_GAP_ANALYSIS.md       requirement-by-requirement mapping
-├── PROJECT_REPORT.md              project report (source of FedXAI_Project_Report.pdf)
-└── REQUIREMENTS.md                delivery phases and status
+└── experiments/, logs/            generated outputs (git-ignored)
 ```
 
 ## Disclaimer

@@ -4,7 +4,7 @@ Usage:
     python -m scripts.build_adni_cohort --adni-dir data/adni
 
 Reads the CSV tables exported by scripts/extract_adnimerge.py, builds one baseline row
-per participant (ml/data/adni.py) and writes data/sites/<node>/records.csv, which the
+per participant (app/ml/data/adni.py) and writes data/sites/<node>/records.csv, which the
 federation, the API and the interface read. Prints aggregate counts only and saves them
 to data/sites/adni_summary.json. To go back to the synthetic cohort, delete data/sites/.
 The written files hold ADNI participant data: they are git-ignored and must stay so.

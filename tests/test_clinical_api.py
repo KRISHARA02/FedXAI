@@ -5,16 +5,16 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.core import audit
-from backend.app.core.config import settings
-from backend.app.core.database import get_connection
+from backend.core import audit
+from backend.core.config import settings
+from backend.core.database import get_connection
 
 
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
     original = settings.DATA_DIR
     settings.DATA_DIR = str(tmp_path_factory.mktemp("node"))
-    from backend.app import main
+    from backend import main
 
     with TestClient(main.app) as test_client:
         yield test_client
@@ -91,7 +91,7 @@ def test_full_assessment_workflow(client, clinician, trained):
     contributions = [c["contribution"] for c in result["contributions"]]
     assert contributions == sorted(contributions, key=abs, reverse=True)
     assert sum(contributions) == pytest.approx(result["probabilities"]["pMCI"] - result["baseline"], abs=1e-3)
-    assert result["summary"].startswith("MCI - ")
+    assert result["summary"].startswith("Mild cognitive impairment: ")
 
     assessment_id = response.json()["id"]
     fb = client.post(f"/api/assessments/{assessment_id}/feedback", json={"feedback": "uncertain", "note": "repeat CSF"}, headers=clinician)
@@ -100,6 +100,32 @@ def test_full_assessment_workflow(client, clinician, trained):
     assert report.status_code == 200 and "attachment" in report.headers["content-disposition"]
     for text in (patient["patient_code"], result["model_version"], "Research prototype", "uncertain"):
         assert text in report.text
+
+
+def test_patients_have_names_and_train_by_default(client, clinician):
+    body = {"patient_code": "P-NAME-1", "sex": 1, "birth_year": 1950, "education_years": 10}
+    assert client.post("/api/patients", json=body, headers=clinician).status_code == 422  # a name is required
+    created = client.post("/api/patients", json={**body, "full_name": "Ravi Shankar"}, headers=clinician).json()
+    assert created["full_name"] == "Ravi Shankar" and created["consent_ai"] == created["consent_training"] == 1
+    found = client.get("/api/patients?search=shankar", headers=clinician).json()
+    assert [p["patient_code"] for p in found] == ["P-NAME-1"]
+    assert all(p["full_name"] for p in client.get("/api/patients", headers=clinician).json() if p["patient_code"].startswith("P-10"))
+
+
+def test_assessment_lists(client, clinician, trained):
+    _, visit = mci_visit(client, clinician)
+    new = client.post(f"/api/visits/{visit['id']}/assessments", headers=clinician).json()
+    listed = client.get("/api/assessments", headers=clinician).json()
+    assert listed[0]["id"] == new["id"] and listed[0]["risk"] == new["result"]["results"]["progression"]["risk"]
+    assert new["id"] in [a["id"] for a in client.get("/api/assessments?pending=true", headers=clinician).json()]
+
+    client.post(f"/api/assessments/{new['id']}/feedback", json={"feedback": "agree"}, headers=clinician)
+    pending = client.get("/api/assessments?pending=true", headers=clinician).json()
+    assert new["id"] not in [a["id"] for a in pending] and all(a["feedback"] is None for a in pending)
+
+    overview = client.get("/api/overview", headers=clinician).json()
+    assert overview["assessment_counts"]["today"] >= 1 and overview["assessment_counts"]["pending_review"] == len(pending)
+    assert overview["recent_assessments"][0]["id"] == new["id"]
 
 
 def test_what_if_does_not_store(client, clinician, trained):
@@ -112,7 +138,7 @@ def test_what_if_does_not_store(client, clinician, trained):
 
 
 def test_too_much_missing_data_is_refused(client, clinician, trained):
-    patient = client.post("/api/patients", json={"patient_code": "P-TEST-1", "sex": 0, "birth_year": 1952, "education_years": 12},
+    patient = client.post("/api/patients", json={"full_name": "Test Patient", "patient_code": "P-TEST-1", "sex": 0, "birth_year": 1952, "education_years": 12},
                           headers=clinician).json()
     visit = client.post(f"/api/patients/{patient['id']}/visits",
                         json={"visit_date": "2026-09-01", "clinical_stage": "MCI", "values": {"mmse": 26}}, headers=clinician).json()
@@ -129,7 +155,7 @@ def test_out_of_range_values_are_rejected(client, clinician):
 
 def test_no_result_without_explanation(client, clinician, trained, monkeypatch):
     """FR-10: if SHAP fails the assessment is withheld and nothing is stored."""
-    from backend.app.services import clinical_service
+    from backend.services import clinical_service
 
     def broken(*args, **kwargs):
         raise RuntimeError("explainer unavailable")

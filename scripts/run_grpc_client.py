@@ -1,6 +1,7 @@
 """CLI script to start a standalone Federated gRPC Client Node in FedXAI Phase 9."""
 
 import argparse
+import os
 import time
 from ml.config import load_config
 from ml.data import MockADNIDataset
@@ -11,7 +12,8 @@ def main():
     parser = argparse.ArgumentParser(description="Start FedXAI gRPC Client Node Process")
     parser.add_argument("--client_id", type=str, default="client_1", help="Client ID (e.g. 'client_1')")
     parser.add_argument("--client_name", type=str, default="Hospital A", help="Client Name")
-    parser.add_argument("--auth_token", type=str, default="token_hosp_a_89f1", help="Bearer Token")
+    parser.add_argument("--auth_token", type=str, default=os.getenv("FEDXAI_GRPC_TOKEN", ""),
+                        help="this hospital's token (default: FEDXAI_GRPC_TOKEN)")
     parser.add_argument("--server", type=str, default="127.0.0.1:50051", help="gRPC Server Address")
     args = parser.parse_args()
 

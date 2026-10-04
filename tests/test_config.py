@@ -9,7 +9,7 @@ class TestConfig(unittest.TestCase):
 
     def test_default_config_loading(self):
         """Test loading the default YAML configuration file."""
-        config = load_config("configs/default.yaml")
+        config = load_config("app/ml/config/default.yaml")
         self.assertIsInstance(config, Config)
         self.assertEqual(config.seed, 42)
         self.assertIn("dataset", config.to_dict())
@@ -20,7 +20,7 @@ class TestConfig(unittest.TestCase):
 
     def test_config_structure(self):
         """Test required key structures within configuration sections."""
-        config = load_config("configs/default.yaml")
+        config = load_config("app/ml/config/default.yaml")
         self.assertTrue(config.dataset.get("use_mock"))
         self.assertEqual(config.dataset.get("target", {}).get("num_classes"), 3)
         self.assertEqual(config.training.get("optimizer"), "adamw")
