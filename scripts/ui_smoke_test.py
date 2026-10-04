@@ -3,7 +3,7 @@
 Needs the backend on :8000, the frontend on :5173 and Playwright (`pip install playwright`).
 It is not part of the pytest suite because it needs both servers running.
 
-    FEDXAI_DATA_DIR=/tmp/fedxai-demo uvicorn backend.app.main:app --port 8000
+    FEDXAI_DATA_DIR=/tmp/fedxai-demo uvicorn backend.main:app --port 8000
     (cd frontend && npm run build && npx vite preview --port 5173)
     python -m scripts.ui_smoke_test --screenshots /tmp/fedxai-shots
 """

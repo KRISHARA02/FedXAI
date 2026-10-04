@@ -4,7 +4,7 @@ Usage:
     python -m scripts.compare_longitudinal --adni-dir data/adni --seeds 10 --first-seed 10 --workers 4
 
 Every arm trains on the same patients, labels, splits and initial weights (same seeds); the
-only difference is the model inputs (ml/data/longitudinal.py):
+only difference is the model inputs (app/ml/data/longitudinal.py):
     single   cognitive scores and volumes at the month-12 visit, as a one-visit model sees them
     core     single + MMSE and hippocampal-volume change since baseline
     all      single + all six change features

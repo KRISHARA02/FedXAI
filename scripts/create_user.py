@@ -11,9 +11,9 @@ import argparse
 import getpass
 import sqlite3
 
-from backend.app.core import audit
-from backend.app.core.database import init_db
-from backend.app.core.sessions import create_user
+from backend.core import audit
+from backend.core.database import init_db
+from backend.core.sessions import create_user
 
 
 def main() -> None:

@@ -4,7 +4,7 @@ Usage:
     python -m scripts.compare_mri_measures --adni-dir data/adni --seeds 10 --first-seed 10 --workers 4
 
 Every arm trains on the same patients, labels, splits and initial weights (same seeds) with
-the FederationConfig defaults; only the MRI inputs differ (ml/data/mri_regions.py):
+the FederationConfig defaults; only the MRI inputs differ (app/ml/data/mri_regions.py):
     current    the four volumes the model uses today
     signature  current + AD-signature cortical thickness + amygdala volume
     regional   current + thickness of seven regions + amygdala volume

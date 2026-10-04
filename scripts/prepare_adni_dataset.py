@@ -32,54 +32,60 @@ def prepare_adni_dataset(
     os.makedirs(output_dir, exist_ok=True)
     print(f"[*] Scanning ADNI tables directory: {tables_dir}")
 
-    def find_file(pattern: str) -> str:
-        matches = glob.glob(os.path.join(tables_dir, pattern))
-        if not matches:
-            raise FileNotFoundError(f"No table matching '{pattern}' found in {tables_dir}")
-        return matches[0]
+    def load(name: str) -> pd.DataFrame:
+        """Read a table as <name>*.csv (LONI download) or <name>.rda (ADNIMERGE2 R package)."""
+        csv = glob.glob(os.path.join(tables_dir, f"*{name}*.csv"))
+        rda = os.path.join(tables_dir, f"{name}.rda")
+        if csv:
+            print(f"[+] Loading {name} from {os.path.basename(csv[0])}...")
+            df = pd.read_csv(csv[0], low_memory=False)
+        elif os.path.exists(rda):
+            import pyreadr
+            print(f"[+] Loading {name} from {name}.rda...")
+            df = next(iter(pyreadr.read_r(rda).values()))
+        else:
+            raise FileNotFoundError(f"No table '{name}' (.csv or .rda) found in {tables_dir}")
+        # One visit key across tables: VISCODE2 when present, with screening folded into baseline
+        # (MMSE and CDR are recorded at 'sc', ADAS and FAQ at 'bl'). Real 'bl' rows sort first,
+        # so drop_duplicates keeps them over the screening row.
+        if "VISCODE2" in df.columns:
+            df["VISCODE"] = df["VISCODE2"].where(df["VISCODE2"].notna(), df["VISCODE"])
+        if "VISCODE" in df.columns:
+            df = df.assign(_sc=df["VISCODE"].eq("sc")).sort_values("_sc", kind="stable").drop(columns="_sc")
+            df["VISCODE"] = df["VISCODE"].replace({"sc": "bl"})
+        return df
 
-    # 1. Load Diagnoses (DXSUM)
-    dx_file = find_file("*DXSUM*.csv")
-    print(f"[+] Loading DXSUM from {os.path.basename(dx_file)}...")
-    dx_df = pd.read_csv(dx_file, low_memory=False)
+    # 1. Load Diagnoses (DXSUM): numeric codes 1/2/3 (LONI CSV) or text labels (ADNIMERGE2)
+    dx_df = load("DXSUM")
     dx_cols = [c for c in ["PTID", "RID", "VISCODE", "EXAMDATE", "DIAGNOSIS"] if c in dx_df.columns]
     dx_df = dx_df[dx_cols].dropna(subset=["PTID", "DIAGNOSIS"]).drop_duplicates(subset=["PTID", "VISCODE"])
-    dx_df = dx_df[dx_df["DIAGNOSIS"].isin([1, 2, 3])].copy()
-    dx_df["diagnosis_code"] = dx_df["DIAGNOSIS"].map({1: 0, 2: 1, 3: 2}).astype(int)
-    dx_df["diagnosis_label"] = dx_df["DIAGNOSIS"].map({1: "CN", 2: "MCI", 3: "AD"})
+    dx_df["diagnosis_code"] = dx_df["DIAGNOSIS"].map({1: 0, 2: 1, 3: 2, "CN": 0, "MCI": 1, "Dementia": 2, "AD": 2})
+    dx_df = dx_df.dropna(subset=["diagnosis_code"]).copy()
+    dx_df["diagnosis_code"] = dx_df["diagnosis_code"].astype(int)
+    dx_df["diagnosis_label"] = dx_df["diagnosis_code"].map({0: "CN", 1: "MCI", 2: "AD"})
 
     # 2. Load CDR
-    cdr_file = find_file("*CDR*.csv")
-    print(f"[+] Loading CDR from {os.path.basename(cdr_file)}...")
-    cdr_df = pd.read_csv(cdr_file, low_memory=False)
+    cdr_df = load("CDR")
     cdr_cols = [c for c in ["PTID", "VISCODE", "CDRSB", "CDGLOBAL"] if c in cdr_df.columns]
     cdr_df = cdr_df[cdr_cols].drop_duplicates(subset=["PTID", "VISCODE"])
 
     # 3. Load MMSE
-    mmse_file = find_file("*MMSE*.csv")
-    print(f"[+] Loading MMSE from {os.path.basename(mmse_file)}...")
-    mmse_df = pd.read_csv(mmse_file, low_memory=False)
+    mmse_df = load("MMSE")
     mmse_cols = [c for c in ["PTID", "VISCODE", "MMSCORE"] if c in mmse_df.columns]
     mmse_df = mmse_df[mmse_cols].drop_duplicates(subset=["PTID", "VISCODE"])
 
     # 4. Load ADAS
-    adas_file = find_file("*ADAS*.csv")
-    print(f"[+] Loading ADAS from {os.path.basename(adas_file)}...")
-    adas_df = pd.read_csv(adas_file, low_memory=False)
+    adas_df = load("ADAS")
     adas_cols = [c for c in ["PTID", "VISCODE", "TOTAL13", "TOTSCORE"] if c in adas_df.columns]
     adas_df = adas_df[adas_cols].drop_duplicates(subset=["PTID", "VISCODE"])
 
     # 5. Load FAQ
-    faq_file = find_file("*FAQ*.csv")
-    print(f"[+] Loading FAQ from {os.path.basename(faq_file)}...")
-    faq_df = pd.read_csv(faq_file, low_memory=False)
+    faq_df = load("FAQ")
     faq_cols = [c for c in ["PTID", "VISCODE", "FAQTOTAL"] if c in faq_df.columns]
     faq_df = faq_df[faq_cols].drop_duplicates(subset=["PTID", "VISCODE"])
 
     # 6. Load Demographics (PTDEMOG)
-    demog_file = find_file("*PTDEMOG*.csv")
-    print(f"[+] Loading Demographics from {os.path.basename(demog_file)}...")
-    demog_df = pd.read_csv(demog_file, low_memory=False)
+    demog_df = load("PTDEMOG")
     demog_cols = [c for c in ["PTID", "PTGENDER", "PTDOB", "PTDOBYY", "PTEDUCAT"] if c in demog_df.columns]
     demog_df = demog_df[demog_cols].drop_duplicates(subset=["PTID"])
     
@@ -100,6 +106,20 @@ def prepare_adni_dataset(
     exam_year = pd.to_datetime(clinical_merged["EXAMDATE"], errors="coerce").dt.year
     clinical_merged["age"] = (exam_year - clinical_merged["birth_year"]).clip(lower=45, upper=100)
 
+    # 7b. APOE e4 allele count (APOERES). Without it the pipeline fills apoe4 with 0 for everyone.
+    try:
+        apoe_df = load("APOERES")
+    except FileNotFoundError:
+        apoe_df = None
+        print("[!] No APOERES table found: apoe4 will be missing")
+    if apoe_df is not None:
+        if {"APGEN1", "APGEN2"} <= set(apoe_df.columns):
+            apoe_df["apoe4"] = (apoe_df["APGEN1"] == 4).astype(int) + (apoe_df["APGEN2"] == 4).astype(int)
+        else:
+            apoe_df["apoe4"] = apoe_df["GENOTYPE"].astype(str).str.count("4")
+        key = "PTID" if "PTID" in apoe_df.columns else "RID"
+        clinical_merged = clinical_merged.merge(apoe_df[[key, "apoe4"]].drop_duplicates(subset=[key]), on=key, how="left")
+
     # Standardize column naming for FedXAI Pipeline
     rename_dict = {
         "PTID": "subject_id",
@@ -115,7 +135,7 @@ def prepare_adni_dataset(
     clinical_merged.rename(columns=rename_dict, inplace=True)
     
     # Standardize gender: 1 (Male) -> 0, 2 (Female) -> 1
-    clinical_merged["gender"] = clinical_merged["gender_raw"].map({1.0: 0, 2.0: 1}).fillna(0).astype(int)
+    clinical_merged["gender"] = clinical_merged["gender_raw"].map({1.0: 0, 2.0: 1, "Male": 0, "Female": 1}).fillna(0).astype(int)
 
     # Clean fallback for missing total13 -> use totscore if available
     if "TOTSCORE" in clinical_merged.columns:

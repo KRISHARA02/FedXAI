@@ -1,4 +1,4 @@
-"""Calibration and the validation-chosen threshold (ml/evaluation/calibration.py)."""
+"""Calibration and the validation-chosen threshold (app/ml/evaluation/calibration.py)."""
 
 import numpy as np
 import pytest

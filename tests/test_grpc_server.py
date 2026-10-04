@@ -9,6 +9,12 @@ from ml.federated.transport.grpc_server import FederatedGRPCServer
 from ml.federated.transport.proto import federated_pb2, federated_pb2_grpc
 from ml.federated.transport.serialization import state_dict_to_proto
 
+import secrets
+
+from backend.core.config import settings
+
+TOKEN = settings.CLIENT_TOKENS.setdefault("client_1", secrets.token_urlsafe(16))  # no built-in tokens: register one
+
 
 class TestGRPCServer(unittest.TestCase):
     """Test suite for FederatedGRPCServer."""
@@ -35,7 +41,7 @@ class TestGRPCServer(unittest.TestCase):
             client_id="client_1",
             client_name="Hospital A",
             num_samples=100,
-            auth_token="token_hosp_a_89f1",
+            auth_token=TOKEN,
         )
         reg_res = self.stub.RegisterClient(reg_req)
         self.assertTrue(reg_res.success)

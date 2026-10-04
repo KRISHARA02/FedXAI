@@ -1,4 +1,4 @@
-"""Real-ADNI cohort builder (ml/data/adni.py) on a small hand-made set of ADNI-shaped tables."""
+"""Real-ADNI cohort builder (app/ml/data/adni.py) on a small hand-made set of ADNI-shaped tables."""
 
 import numpy as np
 import pandas as pd

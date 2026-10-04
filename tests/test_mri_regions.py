@@ -1,4 +1,4 @@
-"""Richer FreeSurfer 7 measures (ml/data/mri_regions.py)."""
+"""Richer FreeSurfer 7 measures (app/ml/data/mri_regions.py)."""
 
 import numpy as np
 import pandas as pd

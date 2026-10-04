@@ -1,4 +1,4 @@
-"""Month-12 landmark cohort and change features (ml/data/longitudinal.py)."""
+"""Month-12 landmark cohort and change features (app/ml/data/longitudinal.py)."""
 
 import numpy as np
 import pandas as pd
