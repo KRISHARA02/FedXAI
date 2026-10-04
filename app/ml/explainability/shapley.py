@@ -66,6 +66,8 @@ def _format_value(name: str, value) -> str:
         return f"{value / 1000:.2f} cm3"
     if feature.unit == "pg/mL":
         return f"{value:.2f} pg/mL" if value < 10 else f"{value:.0f} pg/mL"
+    if feature.unit == "mm":
+        return f"{value:.2f} mm"
     if feature.unit == "years":
         return f"{value:.0f} years"
     return f"{value:g}"

@@ -72,7 +72,7 @@ export const App: React.FC = () => {
   } else if (page === 'general' && isAdmin) {
     content = <GeneralModelPage onNavigate={navigate} />;
   } else if (page === 'sites') {
-    content = <SitesPage />;
+    content = <SitesPage isAdmin={isAdmin} />;
   } else if (page === 'models') {
     content = <ModelVersionsPage isAdmin={isAdmin} />;
   } else if (page === 'reports') {

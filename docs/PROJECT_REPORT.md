@@ -193,8 +193,10 @@ sites). Definitions are in `app/ml/data/adni.py`.
 
 The progression task uses the 929 MCI participants with a 24-month outcome (26.8 % converters,
 so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 29 % (scored from its items
-where ADNI left the total empty), CSF 46 %, MRI volumes 35 %, plasma p-tau217 100 % (not in
-the extracted tables).
+where ADNI left the total empty), CSF 46 %, MRI volumes 18 %, plasma p-tau217 62 % (Fujirebio
+Lumipulse; among the 929 labelled MCI participants 20 % have it). MRI volumes come from UCSF's
+FreeSurfer 7 reprocessing of all phases (UCSFFSX7), which covers 91 % of labelled MCI
+participants against 78 % with the older per-phase tables.
 
 Each site splits its labelled patients 65 / 15 / 20 % into training, validation and test.
 Default settings, 10 fresh seeds (10-19), test patients only (`python -m
@@ -203,16 +205,20 @@ same node training alone, in points.
 
 | Progression, PR-AUC | DP-SGD (epsilon <= 4.57) | Hospital A | Hospital B | Hospital C | No DP |
 |---|---|---|---|---|---|
-| **FedAvg (default)** | **0.700 +/- 0.047** | 0.704 (+1.6) | 0.678 (+9.6) | 0.739 (+12.6) | 0.726 +/- 0.056 |
-| FedProx | 0.700 +/- 0.048 | 0.704 (+1.7) | 0.678 (+9.6) | 0.739 (+12.6) | 0.725 +/- 0.056 |
-| SCAFFOLD | 0.694 +/- 0.064 | 0.688 (+0.0) | 0.672 (+9.0) | 0.764 (+15.2) | 0.726 +/- 0.057 |
+| **FedAvg (default)** | **0.694 +/- 0.052** | 0.686 (+2.3) | 0.690 (+10.6) | 0.725 (+13.5) | 0.727 +/- 0.057 |
+| FedProx | 0.693 +/- 0.052 | 0.686 (+2.2) | 0.690 (+10.6) | 0.724 (+13.4) | 0.727 +/- 0.057 |
+| SCAFFOLD | 0.691 +/- 0.072 | 0.689 (+2.6) | 0.676 (+9.1) | 0.732 (+14.2) | 0.721 +/- 0.062 |
 
-At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.70
-on test patients with DP (0.86 / 0.69 without). Staging (CN / MCI / AD, 5 seeds): balanced
-accuracy 0.802 +/- 0.017 with DP (epsilon <= 2.36) and 0.841 +/- 0.010 without; SCAFFOLD ties
-FedAvg there too.
+At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.69
+on test patients with DP (0.85 / 0.68 without). Staging (CN / MCI / AD, FedAvg, 5 seeds):
+balanced accuracy 0.799 +/- 0.020 with DP (epsilon <= 2.36).
 
-**How the defaults were chosen.** `python -m scripts.tune_dp --data sites` tried 96
+Adding FreeSurfer 7 volumes and plasma p-tau217 did not change overall accuracy (paired over the
+same 10 seeds: -0.007 PR-AUC with DP, p = 0.63; +0.001 without, p = 1.0). On the test patients
+who have a plasma value (about 40 per split, 11 converters) PR-AUC rose from 0.62 to 0.65 with
+DP and from 0.65 to 0.67 without, too few patients to call it a real gain.
+
+**How the defaults were chosen** (on the data before FreeSurfer 7 and plasma were added). `python -m scripts.tune_dp --data sites` tried 96
 combinations of algorithm, batch size, learning rate and clip norm, then rounds and local
 epochs for the best of them, each with the smallest noise that keeps every site's epsilon <= 5,
 ranked by validation PR-AUC over 5 seeds. On 10 fresh seeds the chosen setting (FedAvg, learning
@@ -229,11 +235,12 @@ DP the model overstated risk (mean estimate 40 % against 27 % observed; calibrat
 
 **Explanations** (`python -m scripts.explain_global --data sites`, 5 seeds, 935 test patients):
 the largest contributions come from ADAS-Cog 13, RAVLT immediate recall, FAQ, entorhinal volume
-and APOE e4, and all 14 measurements with a clear effect push the estimate in the direction the
-literature expects (for example a smaller hippocampus raises the risk). Under DP the order of
-the measurements varies between training runs (mean rank correlation 0.57; 0.77 without DP):
+and APOE e4, and all 15 measurements with a clear effect, plasma p-tau217 included, push the
+estimate in the direction the literature expects (for example a smaller hippocampus raises the
+risk). Under DP the order of the measurements varies between training runs (mean rank
+correlation 0.42; 0.77 without DP on the earlier data):
 the leading factors are stable, the order of the minor ones is not. The check found and fixed
-two problems: plasma p-tau217, never measured in ADNI, was blamed in every explanation because
+two problems: plasma p-tau217, then never measured, was blamed in every explanation because
 the SHAP reference treated every test as measured; and MoCA pointed the wrong way while ADNI's
 empty MoCA totals were ignored (now scored from the items: labelled MCI patients with a MoCA
 went from 17 % to 62 %).
@@ -253,12 +260,13 @@ The education fairness gap cannot be judged on ADNI: participants are highly edu
 ## 9. Limitations
 
 * ADNI is one study split by site, not independent hospitals; baseline features only; plasma
-  p-tau217 absent; FreeSurfer calibration is done before the federation, not inside it.
+  p-tau217 for only 20 % of labelled MCI participants; most FreeSurfer 7 runs have no QC rating;
+  FreeSurfer calibration is done before the federation, not inside it.
 * All hospitals run in one process, so the trust boundary is enforced in code, not by a network.
   There is no Flower, TLS, encryption at rest or secure aggregation.
 * The threshold and calibration are fitted on 15 % of each site's patients, so the specificity
   reached on new patients varies around 0.70 (0.59 to 0.76 across seeds on ADNI).
-* Under DP, explanations vary between training runs (rank correlation 0.57 across seeds).
+* Under DP, explanations vary between training runs (rank correlation 0.42 across seeds).
 * Harmonisation has no empirical-Bayes step. A site the model has never seen is not harmonised.
 * Local accounts without multi-factor login.
 * The patient application and health assistant (PRD phases 8 and 11) are not started.

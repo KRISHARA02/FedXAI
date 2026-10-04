@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { api, session } from '../services/api';
 
 type Tone = 'green' | 'amber' | 'red' | 'blue' | 'grey';
 
@@ -31,13 +32,32 @@ export const ErrorNotice: React.FC<{ error: string | null }> = ({ error }) =>
 
 export const Loading: React.FC<{ what?: string }> = ({ what = 'Loading' }) => <p className="muted">{what}...</p>;
 
-export const SyntheticDataNotice: React.FC = () => (
-  <div className="notice notice-warn row">
-    <AlertCircle size={16} />
-    <span><strong>Research prototype:</strong> all patient and hospital data in this environment is synthetic. Results are for
-      research evaluation only and are not clinical findings or medical diagnoses.</span>
-  </div>
-);
+// Which data the hospital nodes hold, looked up once per page load.
+let datasetLookup: Promise<boolean> | null = null;
+const hospitalsUseAdni = (): Promise<boolean> => {
+  if (!session.load()) return Promise.resolve(false);  // the sign-in page: site details need a session
+  return (datasetLookup ??= api.sites()
+    .then((sites) => sites.some((s) => s.dataset.startsWith('ADNI')))
+    .catch(() => { datasetLookup = null; return false; }));  // ask again next time instead of keeping a failure
+};
+
+export const SyntheticDataNotice: React.FC = () => {
+  const [adni, setAdni] = useState(false);
+  useEffect(() => { hospitalsUseAdni().then(setAdni); }, []);
+  return (
+    <div className="notice notice-warn row">
+      <AlertCircle size={16} />
+      {adni ? (
+        <span><strong>Research node:</strong> the hospital datasets are real ADNI baseline records used for training and
+          evaluation; the patients on this node are synthetic demo patients. Results are for research evaluation only and are
+          not clinical findings or medical diagnoses.</span>
+      ) : (
+        <span><strong>Research prototype:</strong> all patient and hospital data in this environment is synthetic. Results are for
+          research evaluation only and are not clinical findings or medical diagnoses.</span>
+      )}
+    </div>
+  );
+};
 
 /** Page title with an icon, a one-line description and optional actions on the right. */
 export const PageHeader: React.FC<{ icon: React.ReactNode; title: string; children?: React.ReactNode; actions?: React.ReactNode }> = ({

@@ -20,7 +20,7 @@ import pandas as pd
 from backend.core import audit
 from backend.core.config import settings
 from backend.core.database import get_connection
-from ml.data.cohort import FEATURE_BY_NAME, FEATURES, MODEL_FEATURES
+from ml.data.cohort import FEATURE_BY_NAME, FEATURES
 from ml.data.preprocessing import MissingDataError
 from ml.explainability.shapley import plain_language_summary, rank_contributions, shapley_values
 from ml.model_registry import TASKS, LoadedModel, ModelRegistry
@@ -207,7 +207,7 @@ def _explain(model: LoadedModel, record: dict) -> dict:
         category = model.class_names[target]
         headline = f"Current stage estimate: {STAGE_NAMES[category].lower()}"
 
-    groups = [model.preprocessor.input_columns(name) for name in MODEL_FEATURES]
+    groups = [model.preprocessor.input_columns(name) for name in model.preprocessor.features]
     try:
         values = shapley_values(lambda rows: model.predict(rows)[:, target], x[0], model.reference, groups)
         baseline = float(model.predict(model.reference[None, :])[0, target])
@@ -216,7 +216,7 @@ def _explain(model: LoadedModel, record: dict) -> dict:
     except Exception as exc:
         raise AssessmentUnavailable(f"Assessment withheld: the explanation could not be produced ({exc}).") from exc
 
-    contributions = rank_contributions(MODEL_FEATURES, values, record)
+    contributions = rank_contributions(model.preprocessor.features, values, record)
     return {
         "task": model.task,
         "task_title": TASKS[model.task]["title"],

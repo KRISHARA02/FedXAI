@@ -29,7 +29,7 @@ Feature sources
   apoe4             APOERES GENOTYPE, number of e4 alleles
   csf_*             UPENNBIOMK_ROCHE_ELECSYS (Elecsys) ABETA42, PTAU, TAU, clipped to the
                     assay's measuring range as the table's COMMENT column reports
-  plasma_ptau217    not in the extracted tables: always missing
+  plasma_ptau217    UPENN_PLASMA_FUJIREBIO_QUANTERIX pT217_F (Fujirebio Lumipulse, pg/mL), if extracted
   volumes, icv      UCSF FreeSurfer: UCSFFSX (v4.3, ADNI1), UCSFFSX51 (v5.1, ADNIGO/2),
                     UCSFFSX6 (v6, ADNI3); scans whose overall QC is Pass, or Partial with
                     the temporal and ventricular regions passing, and an ICV inside the
@@ -37,17 +37,23 @@ Feature sources
                     hippocampus = ST29SV + ST88SV, entorhinal = ST24CV + ST83CV,
                     ventricles = ST30SV + ST37SV + ST89SV + ST96SV (lateral + inferior lateral),
                     whole_brain = cerebrum + cerebellum + brainstem (see _whole_brain), icv = ST10CV
+  amygdala, *_thickness  UCSFFSX7 only: amygdala volume and the mean left/right cortical thickness
+                    of seven regions (ml/data/mri_regions.py); missing when the scan has no
+                    FreeSurfer 7 run
 
 FreeSurfer calibration
-  The three FreeSurfer releases measure the same brain differently (in this cohort v4.3
-  hippocampi of cognitively normal participants are about 0.4 SD smaller than v5.1/v6),
-  and the release is tied to the ADNI phase, so every node holds a mix of them. Before the
-  cohort is split into nodes, each release is put on the v6 scale with one multiplicative
-  factor per measure, estimated on the cognitively normal participants only:
+  Volumes come from UCSFFSX7 (FreeSurfer 7.2.0 for ADNI1-3, 7.4.1 for ADNI4) when it has
+  the baseline scan, otherwise from the older per-phase tables (4.3, 5.1, 6.0). Releases
+  measure the same brain differently (v4.3 hippocampi of cognitively normal participants are
+  about 0.4 SD smaller than v5.1/v6), so before the cohort is split into nodes each release
+  is put on the 7.2.0 scale (6.0 when FreeSurfer 7 is absent) with one multiplicative factor
+  per measure, estimated on the cognitively normal participants only:
       log(icv)             ~ age + sex + release
       log(volume / icv)    ~ age + sex + release      (icv already calibrated)
   This is data curation done once, before the federation, not part of the federated
   protocol; the per-node harmonisation (app/ml/data/preprocessing.py) then runs as usual.
+  Most FreeSurfer 7 runs have no QC rating yet: unrated runs are kept, rated failures are
+  dropped, and every scan must have an ICV and regional volumes inside the feature ranges.
 """
 
 import os
@@ -64,8 +70,11 @@ FOLLOW_UP_MONTHS = 24
 NODE_SHARES = (0.5, 1 / 3, 1 / 6)  # hospital_a, hospital_b, hospital_c
 
 ELECSYS_RANGE = {"csf_abeta42": (200, 1700), "csf_ttau": (80, 1300), "csf_ptau181": (8, 120)}
-FREESURFER_TABLES = {"UCSFFSX": "4.3", "UCSFFSX51": "5.1", "UCSFFSX6": "6.0"}
+FREESURFER_TABLES = {"UCSFFSX": "4.3", "UCSFFSX51": "5.1", "UCSFFSX6": "6.0", "UCSFFSX7": "7"}
+# UCSFFSX7 reprocesses scans of every phase with FreeSurfer 7; when it has the same scan, it wins.
+FREESURFER_PRIORITY = {"UCSFFSX7": 0, "UCSFFSX6": 1, "UCSFFSX51": 1, "UCSFFSX": 1}
 _FEATURE_COLUMNS = [f.name for f in FEATURES]
+MIN_CALIBRATION_SCANS = 30  # cognitively normal scans a release needs for its factors to be kept
 ICV = FEATURE_BY_NAME["icv"]
 
 
@@ -112,16 +121,18 @@ def conversion_labels(adni_dir: str, base: pd.DataFrame) -> pd.Series:
     return base["rid"].map(labels)
 
 
-def _nearest(base: pd.DataFrame, table: pd.DataFrame, date_col: str, columns: List[str]) -> pd.DataFrame:
-    """For each participant, the table row closest to the baseline date within the window."""
+def _nearest(base: pd.DataFrame, table: pd.DataFrame, date_col: str, columns: List[str],
+             codes=("sc", "bl")) -> pd.DataFrame:
+    """For each participant, the table row closest to the anchor date (``baseline_date``) within
+    the window, or within the wider window for rows coded as the anchor visit itself (``codes``)."""
     rows = table.dropna(subset=[date_col]).copy()
     rows["RID"] = rows["RID"].astype(int)
     rows = rows.merge(base[["rid", "baseline_date"]], left_on="RID", right_on="rid")
     rows["gap"] = (pd.to_datetime(rows[date_col]) - rows["baseline_date"]).dt.days.abs()
     # Screening tests (MMSE, CDR) often precede the baseline visit by more than the window.
-    screening = rows["VISCODE2"].isin(["sc", "bl"]) if "VISCODE2" in rows else False
+    screening = rows["VISCODE2"].isin(list(codes)) if "VISCODE2" in rows else False
     keep = (rows["gap"] <= MATCH_WINDOW_DAYS) | (screening & (rows["gap"] <= SCREENING_WINDOW_DAYS))
-    rows = rows[keep].sort_values(["rid", "gap"])
+    rows = rows[keep].sort_values(["rid", "gap"] + (["priority"] if "priority" in rows else []))
     picked = rows.groupby("rid").first()[columns]
     return picked.reindex(base["rid"])
 
@@ -144,32 +155,59 @@ def freesurfer_rows(adni_dir: str) -> pd.DataFrame:
     """Every quality-controlled FreeSurfer scan in the UCSF tables, with the cohort's volume definitions."""
     frames = []
     for table, version in FREESURFER_TABLES.items():
+        if not os.path.exists(os.path.join(adni_dir, f"{table}.csv")):
+            continue
         fs = _read(adni_dir, table)
         regional_ok = (fs.get("TEMPQC") == "Pass") & (fs.get("VENTQC") == "Pass")
-        fs = fs[(fs["OVERALLQC"] == "Pass") | ((fs["OVERALLQC"] == "Partial") & regional_ok)]
-        fs = fs[fs["ST10CV"].between(ICV.low, ICV.high)]  # implausible ICV: failed segmentation
+        rated_ok = (fs["OVERALLQC"] == "Pass") | ((fs["OVERALLQC"] == "Partial") & regional_ok)
+        if table == "UCSFFSX7":
+            # Most FreeSurfer 7 runs have no QC rating yet: keep unrated runs, drop rated failures;
+            # the plausibility checks below catch gross segmentation failures.
+            rated_ok = rated_ok | fs["OVERALLQC"].isna()
+            version = fs["FSVER"].astype(str)
+        fs = fs[rated_ok & fs["ST10CV"].between(ICV.low, ICV.high)]  # implausible ICV: failed segmentation
+        if isinstance(version, pd.Series):
+            version = version[fs.index]
         frames.append(pd.DataFrame({
             "RID": fs["RID"],
             "EXAMDATE": fs["EXAMDATE"],
             "hippocampus": fs["ST29SV"] + fs["ST88SV"],
             "entorhinal": fs["ST24CV"] + fs["ST83CV"],
             "ventricles": fs[["ST30SV", "ST37SV", "ST89SV", "ST96SV"]].sum(axis=1, min_count=4),
-            "whole_brain": _whole_brain(fs, version),
+            "whole_brain": _whole_brain(fs, FREESURFER_TABLES[table]),
             "icv": fs["ST10CV"],
             "freesurfer": version,
+            "priority": FREESURFER_PRIORITY[table],
         }))
-    return pd.concat(frames, ignore_index=True)
+    scans = pd.concat(frames, ignore_index=True)
+    plausible = np.ones(len(scans), dtype=bool)
+    for name in ("hippocampus", "entorhinal", "ventricles", "whole_brain"):
+        plausible &= scans[name].between(FEATURE_BY_NAME[name].low, FEATURE_BY_NAME[name].high).to_numpy()
+    return scans[plausible].reset_index(drop=True)
 
 
-def _freesurfer(adni_dir: str, base: pd.DataFrame) -> pd.DataFrame:
+def _freesurfer(adni_dir: str, base: pd.DataFrame, codes=("sc", "bl")) -> pd.DataFrame:
     volumes = ["hippocampus", "entorhinal", "ventricles", "whole_brain", "icv", "freesurfer"]
-    return _nearest(base, freesurfer_rows(adni_dir), "EXAMDATE", volumes)
+    return _nearest(base, freesurfer_rows(adni_dir), "EXAMDATE", volumes, codes)
 
 
-def calibrate_freesurfer(cohort: pd.DataFrame, reference: str = "6.0") -> Dict[str, Dict[str, float]]:
-    """Rescale volumes in place to the reference FreeSurfer release; returns the factors."""
+def calibrate_freesurfer(cohort: pd.DataFrame, reference: Optional[str] = None) -> Dict[str, Dict[str, float]]:
+    """Rescale volumes in place to the reference FreeSurfer release; returns the factors.
+
+    The reference is FreeSurfer 7.2.0 when present (UCSFFSX7), otherwise 6.0. A release with
+    fewer than MIN_CALIBRATION_SCANS cognitively normal scans cannot be calibrated reliably:
+    its volumes are set to missing.
+    """
     factors: Dict[str, Dict[str, float]] = {}
+    volume_columns = ["hippocampus", "entorhinal", "ventricles", "whole_brain", "icv"]
+    cn_scans = cohort[cohort["diagnosis"] == "CN"]["freesurfer"].value_counts()
+    too_few = [r for r in cohort["freesurfer"].dropna().unique() if cn_scans.get(r, 0) < MIN_CALIBRATION_SCANS]
+    dropped = cohort["freesurfer"].isin(too_few)
+    cohort.loc[dropped, volume_columns] = np.nan
+    cohort.loc[dropped, "freesurfer"] = np.nan
     releases = sorted(cohort["freesurfer"].dropna().unique())
+    if reference is None:
+        reference = "7.2.0" if "7.2.0" in releases else "6.0"
     others = [r for r in releases if r != reference]
 
     def fit(name: str, y: pd.Series) -> Dict[str, float]:
@@ -227,6 +265,34 @@ def _numeric(table: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
     return out
 
 
+def cognitive_scores(adni_dir: str, base: pd.DataFrame, codes=("sc", "bl")) -> pd.DataFrame:
+    """Cognitive and functional scores nearest each participant's anchor date (one row per base row)."""
+    out = pd.DataFrame(index=base.index)
+    moca = _read(adni_dir, "MOCA")
+    moca["MOCA"] = pd.to_numeric(moca["MOCA"], errors="coerce").fillna(moca_from_items(moca))
+    sources = [
+        ("MMSE", "VISDATE", {"MMSCORE": "mmse"}),
+        (moca, "VISDATE", {"MOCA": "moca"}),
+        ("ADAS", "VISDATE", {"TOTAL13": "adas_cog13"}),
+        ("CDR", "VISDATE", {"CDRSB": "cdr_sb"}),
+        ("FAQ", "VISDATE", {"FAQTOTAL": "faq"}),
+    ]
+    for table, date_col, columns in sources:
+        data = _numeric(table if isinstance(table, pd.DataFrame) else _read(adni_dir, table), list(columns))
+        picked = _nearest(base, data.dropna(subset=list(columns), how="all"), date_col, list(columns), codes)
+        for src, name in columns.items():
+            out[name] = picked[src].to_numpy()
+
+    trials = ["AVTOT1", "AVTOT2", "AVTOT3", "AVTOT4", "AVTOT5"]
+    nb = _numeric(_read(adni_dir, "NEUROBAT"), trials + ["AVDEL30MIN"])
+    nb["ravlt_immediate"] = nb[trials].sum(axis=1, min_count=5)
+    nb["ravlt_forgetting"] = nb["AVTOT5"] - nb["AVDEL30MIN"]
+    picked = _nearest(base, nb.dropna(subset=["ravlt_immediate"]), "VISDATE", ["ravlt_immediate", "ravlt_forgetting"], codes)
+    out["ravlt_immediate"] = picked["ravlt_immediate"].to_numpy()
+    out["ravlt_forgetting"] = picked["ravlt_forgetting"].to_numpy()
+    return out
+
+
 def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
     base = baseline_visits(adni_dir)
     out = base.copy()
@@ -240,28 +306,9 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
     out["sex"] = out["rid"].map(per_rid["PTGENDER"]).map({"Male": 1.0, "Female": 0.0})
     out["education_years"] = out["rid"].map(per_rid["PTEDUCAT"])
 
-    moca = _read(adni_dir, "MOCA")
-    moca["MOCA"] = pd.to_numeric(moca["MOCA"], errors="coerce").fillna(moca_from_items(moca))
-    sources = [
-        ("MMSE", "VISDATE", {"MMSCORE": "mmse"}),
-        (moca, "VISDATE", {"MOCA": "moca"}),
-        ("ADAS", "VISDATE", {"TOTAL13": "adas_cog13"}),
-        ("CDR", "VISDATE", {"CDRSB": "cdr_sb"}),
-        ("FAQ", "VISDATE", {"FAQTOTAL": "faq"}),
-    ]
-    for table, date_col, columns in sources:
-        data = _numeric(table if isinstance(table, pd.DataFrame) else _read(adni_dir, table), list(columns))
-        picked = _nearest(base, data.dropna(subset=list(columns), how="all"), date_col, list(columns))
-        for src, name in columns.items():
-            out[name] = picked[src].to_numpy()
-
-    trials = ["AVTOT1", "AVTOT2", "AVTOT3", "AVTOT4", "AVTOT5"]
-    nb = _numeric(_read(adni_dir, "NEUROBAT"), trials + ["AVDEL30MIN"])
-    nb["ravlt_immediate"] = nb[trials].sum(axis=1, min_count=5)
-    nb["ravlt_forgetting"] = nb["AVTOT5"] - nb["AVDEL30MIN"]
-    picked = _nearest(base, nb.dropna(subset=["ravlt_immediate"]), "VISDATE", ["ravlt_immediate", "ravlt_forgetting"])
-    out["ravlt_immediate"] = picked["ravlt_immediate"].to_numpy()
-    out["ravlt_forgetting"] = picked["ravlt_forgetting"].to_numpy()
+    cognitive = cognitive_scores(adni_dir, base)
+    for name in cognitive.columns:
+        out[name] = cognitive[name].to_numpy()
 
     apoe = _read(adni_dir, "APOERES").dropna(subset=["GENOTYPE"])
     apoe4 = apoe.groupby("RID")["GENOTYPE"].first().str.count("4").astype(float)
@@ -274,6 +321,11 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
     for name, (low, high) in ELECSYS_RANGE.items():
         out[name] = picked[name].clip(low, high).to_numpy()
     out["plasma_ptau217"] = np.nan
+    if os.path.exists(os.path.join(adni_dir, "UPENN_PLASMA_FUJIREBIO_QUANTERIX.csv")):
+        plasma = _numeric(_read(adni_dir, "UPENN_PLASMA_FUJIREBIO_QUANTERIX"), ["pT217_F"])
+        picked = _nearest(base, plasma.dropna(subset=["pT217_F"]), "EXAMDATE", ["pT217_F"])
+        feature = FEATURE_BY_NAME["plasma_ptau217"]
+        out["plasma_ptau217"] = picked["pT217_F"].clip(feature.low, feature.high).to_numpy()
 
     volumes = _freesurfer(adni_dir, base)
     for name in volumes.columns:
@@ -281,6 +333,8 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
 
     out["converted_24m"] = conversion_labels(adni_dir, base)
     out.attrs["freesurfer_factors"] = calibrate_freesurfer(out)
+    from ml.data.mri_regions import add_mri_measures  # imports this module
+    out.attrs["region_factors"] = add_mri_measures(out, adni_dir)
     return out
 
 

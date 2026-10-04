@@ -90,7 +90,9 @@ microservices or external services.
 | Module | Responsibility |
 |---|---|
 | `app/ml/data/cohort.py` | The 20 structured parameters of PRD 4.3 (units, ranges, required flags); synthetic three-site cohort with scanner bias, cognitive reserve, missing values and 24-month conversion labels; synthetic demo patients |
-| `app/ml/data/adni.py` | Real ADNI baseline cohort from the ADNIMERGE2 tables: feature mapping, 24-month conversion labels, FreeSurfer calibration, whole ADNI sites grouped into the three nodes |
+| `app/ml/data/adni.py` | Real ADNI baseline cohort from the ADNIMERGE2 tables: feature mapping (FreeSurfer 7 volumes, Fujirebio plasma p-tau217), 24-month conversion labels, FreeSurfer calibration, whole ADNI sites grouped into the three nodes |
+| `app/ml/data/mri_regions.py` | Amygdala volume and cortical thickness of seven regions from FreeSurfer 7 (UCSFFSX7) |
+| `app/ml/data/longitudinal.py` | Month-12 landmark cohort with change-over-time features (experiment; no gain) |
 | `app/ml/data/preprocessing.py` | ICV adjustment; ComBat-style site harmonisation (age and sex effects kept); standardisation; missing-value flags; missing-data refusal. Fitted from per-site sums only |
 | `app/ml/models/tabular_mlp.py` | One-hidden-layer MLP (32 units), no BatchNorm |
 | `app/ml/federated/federation.py` | Site nodes, local training (FedAvg / FedProx / SCAFFOLD, optional DP-SGD), aggregation, per-site evaluation, fairness counts, local-only comparison, release gate |
@@ -178,8 +180,10 @@ sites). Definitions are in `app/ml/data/adni.py`.
 
 The progression task uses the 929 MCI participants with a 24-month outcome (26.8 % converters,
 so a random model has PR-AUC about 0.27). Missing at baseline: MoCA 29 % (scored from its items
-where ADNI left the total empty), CSF 46 %, MRI volumes 35 %, plasma p-tau217 100 % (not in
-the extracted tables).
+where ADNI left the total empty), CSF 46 %, MRI volumes 18 %, plasma p-tau217 62 % (Fujirebio
+Lumipulse; among the 929 labelled MCI participants 20 % have it). MRI volumes come from UCSF's
+FreeSurfer 7 reprocessing of all phases (UCSFFSX7), which covers 91 % of labelled MCI
+participants against 78 % with the older per-phase tables.
 
 Each site splits its labelled patients 65 / 15 / 20 % into training, validation and test.
 Default settings, 10 fresh seeds (10-19), test patients only (`python -m
@@ -188,16 +192,57 @@ same node training alone, in points.
 
 | Progression, PR-AUC | DP-SGD (epsilon <= 4.57) | Hospital A | Hospital B | Hospital C | No DP |
 |---|---|---|---|---|---|
-| **FedAvg (default)** | **0.700 +/- 0.047** | 0.704 (+1.6) | 0.678 (+9.6) | 0.739 (+12.6) | 0.726 +/- 0.056 |
-| FedProx | 0.700 +/- 0.048 | 0.704 (+1.7) | 0.678 (+9.6) | 0.739 (+12.6) | 0.725 +/- 0.056 |
-| SCAFFOLD | 0.694 +/- 0.064 | 0.688 (+0.0) | 0.672 (+9.0) | 0.764 (+15.2) | 0.726 +/- 0.057 |
+| **FedAvg (default)** | **0.694 +/- 0.052** | 0.686 (+2.3) | 0.690 (+10.6) | 0.725 (+13.5) | 0.727 +/- 0.057 |
+| FedProx | 0.693 +/- 0.052 | 0.686 (+2.2) | 0.690 (+10.6) | 0.724 (+13.4) | 0.727 +/- 0.057 |
+| SCAFFOLD | 0.691 +/- 0.072 | 0.689 (+2.6) | 0.676 (+9.1) | 0.732 (+14.2) | 0.721 +/- 0.062 |
 
-At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.70
-on test patients with DP (0.86 / 0.69 without). Staging (CN / MCI / AD, 5 seeds): balanced
-accuracy 0.802 +/- 0.017 with DP (epsilon <= 2.36) and 0.841 +/- 0.010 without; SCAFFOLD ties
-FedAvg there too.
+At the threshold chosen on validation patients, FedAvg reaches recall 0.83 and specificity 0.69
+on test patients with DP (0.85 / 0.68 without). Staging (CN / MCI / AD, FedAvg, 5 seeds):
+balanced accuracy 0.799 +/- 0.020 with DP (epsilon <= 2.36).
 
-**How the defaults were chosen.** `python -m scripts.tune_dp --data sites` tried 96
+Adding FreeSurfer 7 volumes and plasma p-tau217 did not change overall accuracy (paired over the
+same 10 seeds: -0.007 PR-AUC with DP, p = 0.63; +0.001 without, p = 1.0). On the test patients
+who have a plasma value (about 40 per split, 11 converters) PR-AUC rose from 0.62 to 0.65 with
+DP and from 0.65 to 0.67 without, too few patients to call it a real gain.
+
+**Amygdala volume and cortical thickness** (`app/ml/data/mri_regions.py`). The four volumes use a
+small part of each FreeSurfer 7 run, which reports 326 regional measures. The model now also
+takes amygdala volume (ICV-adjusted and harmonised like the other volumes) and the mean
+left/right cortical thickness of seven regions Alzheimer's disease thins early: entorhinal,
+parahippocampal, fusiform, inferior and middle temporal, precuneus and inferior parietal
+(27 inputs, up from 19). They are measured for 96 % of labelled MCI participants. Paired test
+(`python -m scripts.compare_mri_measures --seeds 10 --first-seed 10`, same patients, splits
+and settings; test PR-AUC):
+
+| | 19 inputs | + 8 MRI measures | Gain |
+|---|---|---|---|
+| No DP, seeds 10-19 | 0.727 | 0.760 | +0.034 (better in 8/10 seeds, p = 0.010) |
+| DP, seeds 10-19 | 0.694 | 0.714 | +0.020 (7/10, p = 0.105) |
+| DP, fresh seeds 20-29 | 0.685 | 0.712 | +0.027 (7/10, p = 0.064) |
+| Logistic regression, 5-fold x 10 | 0.719 | 0.735 | +0.017 (better in 44/50 folds) |
+
+With the measures built into the cohort, the default model reaches PR-AUC **0.719 +/- 0.057
+with DP** (epsilon <= 4.57; recall / specificity at the threshold 0.84 / 0.68) and 0.759 +/-
+0.063 without (0.88 / 0.69); the table above this paragraph is for the 19-input model. The
+two-measure variant (AD-signature thickness composite plus amygdala) gave no clear gain. In the
+SHAP check (3 seeds) all eight new measures push the estimate the expected way (thinner cortex,
+smaller amygdala: higher risk), and inferior and middle temporal thickness are the two largest
+contributions. Age now points slightly the other way (older: lower risk), as does RAVLT
+forgetting: thickness is not age-adjusted, so for a given thickness an older patient's thinning
+is more likely to be normal ageing. Staging (CN / MCI / AD) did not benefit: balanced accuracy
+0.777 against 0.791 with the 19 inputs (paired, DP, seeds 10-19: -0.014, better in 3/10 seeds,
+p = 0.23, not significant). Model versions store their input list; versions trained
+before this change keep using their 19 inputs.
+
+**Tried without gain.** Change since baseline (MMSE, ADAS-Cog 13, CDR-SB, FAQ, hippocampal and
+ventricular volume, per year) on a month-12 landmark cohort (`app/ml/data/longitudinal.py`,
+`scripts/compare_longitudinal.py`; 666 patients): +0.016 PR-AUC with DP (p = 0.28), -0.002
+without. A yearly discrete-time survival model that also learns from 152 MCI patients followed
+12-23 months: +0.001 (pooled logistic regression, p = 0.75). The learning curve is flat (594 to
+743 training patients: +0.004), so more patients of the same kind help little; more informative
+measurements do.
+
+**How the defaults were chosen** (on the data before FreeSurfer 7 and plasma were added). `python -m scripts.tune_dp --data sites` tried 96
 combinations of algorithm, batch size, learning rate and clip norm, then rounds and local
 epochs for the best of them, each with the smallest noise that keeps every site's epsilon <= 5,
 ranked by validation PR-AUC over 5 seeds. On 10 fresh seeds the chosen setting (FedAvg, learning
@@ -214,11 +259,12 @@ DP the model overstated risk (mean estimate 40 % against 27 % observed; calibrat
 
 **Explanations** (`python -m scripts.explain_global --data sites`, 5 seeds, 935 test patients):
 the largest contributions come from ADAS-Cog 13, RAVLT immediate recall, FAQ, entorhinal volume
-and APOE e4, and all 14 measurements with a clear effect push the estimate in the direction the
-literature expects (for example a smaller hippocampus raises the risk). Under DP the order of
-the measurements varies between training runs (mean rank correlation 0.57; 0.77 without DP):
+and APOE e4, and all 15 measurements with a clear effect, plasma p-tau217 included, push the
+estimate in the direction the literature expects (for example a smaller hippocampus raises the
+risk). Under DP the order of the measurements varies between training runs (mean rank
+correlation 0.42; 0.77 without DP on the earlier data):
 the leading factors are stable, the order of the minor ones is not. The check found and fixed
-two problems: plasma p-tau217, never measured in ADNI, was blamed in every explanation because
+two problems: plasma p-tau217, then never measured, was blamed in every explanation because
 the SHAP reference treated every test as measured; and MoCA pointed the wrong way while ADNI's
 empty MoCA totals were ignored (now scored from the items: labelled MCI patients with a MoCA
 went from 17 % to 62 %).
@@ -232,7 +278,8 @@ For an assessment (`clinical_service.run_assessment`):
 
 1. The visit's values plus the patient's sex, education and age at the visit form the record.
 2. Missing-data rules (FR-08): age, sex, education and MMSE are required; volumes need an ICV;
-   if more than 50 % of the 19 model inputs are missing, the assessment is refused.
+   if more than 50 % of the model's inputs (27 since amygdala volume and cortical thickness were
+   added; 19 for earlier versions) are missing, the assessment is refused.
 3. The record is ICV-adjusted, harmonised with this site's frozen parameters, standardised, and
    missing values are flagged.
 4. The MLP's outputs go through the version's calibration, giving class probabilities that match
@@ -381,7 +428,7 @@ Files) and put `ADNIMERGE2.tar.gz` in `download/`, then:
 
 ```bash
 pip install pyreadr
-python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz DXSUM REGISTRY PTDEMOG MMSE MOCA ADAS CDR FAQ NEUROBAT APOERES UPENNBIOMK_ROCHE_ELECSYS UCSFFSX UCSFFSX51 UCSFFSX6
+python scripts/extract_adnimerge.py download/ADNIMERGE2.tar.gz DXSUM REGISTRY PTDEMOG MMSE MOCA ADAS CDR FAQ NEUROBAT APOERES UPENNBIOMK_ROCHE_ELECSYS UCSFFSX UCSFFSX51 UCSFFSX6 UCSFFSX7 UPENN_PLASMA_FUJIREBIO_QUANTERIX
 mkdir -p data/adni && unzip -o download/adni_tables.zip -d data/adni
 python -m scripts.build_adni_cohort           # writes data/sites/<node>/records.csv
 ```
@@ -450,7 +497,8 @@ The tests of the earlier research track's modules also still pass.
 
 * **ADNI is one study, not three hospitals.** The ADNI results come from one protocol with
   central quality control, split by site; real hospitals differ more. Baseline features only;
-  plasma p-tau217 is absent; MoCA, CSF and MRI are often missing. FreeSurfer releases are put
+  plasma p-tau217 is measured for only 20 % of labelled MCI participants; MoCA and CSF are often
+  missing; most FreeSurfer 7 runs have no QC rating yet. FreeSurfer releases are put
   on one scale using cognitively normal participants of all nodes, a step done before the
   federation rather than inside it. The synthetic cohort remains the default for development.
 * **One process.** The hospitals are simulated in-process; there is no Flower, gRPC or network
@@ -460,7 +508,7 @@ The tests of the earlier research track's modules also still pass.
   target (0.70 on average over 10 seeds, single runs from 0.59 to 0.76). Per-site test sets
   are small, so the reported calibration error is noisy.
 * "Confidence" is a margin from the threshold, not a probability.
-* Under DP, explanations vary between training runs (rank correlation 0.57 across seeds): the
+* Under DP, explanations vary between training runs (rank correlation 0.42 across seeds): the
   leading factors are stable, the order of the minor ones is not.
 * The fairness gap is measured on small test groups (about 20 converters per education band) and
   is noisy.
@@ -475,7 +523,8 @@ The tests of the earlier research track's modules also still pass.
 
 In PRD order:
 
-1. External validation on a second cohort (OASIS, or NACC), and longitudinal features from follow-up visits.
+1. External validation on a second cohort (OASIS, or NACC). (Change-over-time features and a
+   time-to-conversion model were tested on ADNI and gave no gain; see section 7.)
 2. Separate processes per site with Flower transport and per-site PostgreSQL (phases 0 and 5).
 3. FedNova step normalisation, since the sites take 22, 16 and 7 local steps per epoch.
 4. A packet-capture "nothing leaks" demonstration over a real network (phase 6).
