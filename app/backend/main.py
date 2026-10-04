@@ -1,5 +1,6 @@
 import math
 import time
+import uuid
 from contextlib import asynccontextmanager
 from typing import Dict, List
 from fastapi import FastAPI, Request
@@ -11,13 +12,16 @@ from backend.api.routes import (
     auth_router,
     clinical_router,
     consortium_router,
+    federation_router,
     model_versions_router,
     overview_router,
+    reports_router,
     health_router,
 )
-from backend.core import settings
+from backend.core import audit, settings
 from backend.core.seed import seed_demo_data
 from backend.services.consortium_service import consortium
+from backend.services.site_agent_service import agents
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -27,6 +31,7 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Unsafe production settings: " + "; ".join(problems))
     seed_demo_data()
     consortium.start_scheduler()
+    agents.start()
     yield
 
 
@@ -101,10 +106,16 @@ async def enforce_max_body_size(request: Request, call_next):
     return await call_next(request)
 
 
-# 3. HTTP Security Headers Middleware
+# 3. HTTP Security Headers Middleware (and a request id that audit entries carry)
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
+    token = audit.request_id.set(uuid.uuid4().hex[:16])
+    try:
+        response = await call_next(request)
+    finally:
+        rid = audit.request_id.get()
+        audit.request_id.reset(token)
+    response.headers["X-Request-ID"] = rid
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
@@ -130,8 +141,10 @@ app.add_middleware(
 app.include_router(overview_router, prefix=settings.API_PREFIX, tags=["Overview"])
 app.include_router(clinical_router, prefix=settings.API_PREFIX, tags=["Patients and assessments"])
 app.include_router(consortium_router, prefix=f"{settings.API_PREFIX}/consortium", tags=["Consortium training"])
+app.include_router(federation_router, prefix=f"{settings.API_PREFIX}/federation", tags=["Federation control plane"])
 app.include_router(model_versions_router, prefix=f"{settings.API_PREFIX}/model-versions", tags=["Model registry"])
 app.include_router(audit_router, prefix=f"{settings.API_PREFIX}/audit", tags=["Audit log"])
+app.include_router(reports_router, prefix=f"{settings.API_PREFIX}/reports", tags=["Reports"])
 
 app.include_router(auth_router, prefix=settings.API_PREFIX, tags=["Authentication"])
 app.include_router(health_router, prefix=settings.API_PREFIX, tags=["Health"])

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Boxes, ChevronDown, ChevronRight, GitCompare, Undo2 } from 'lucide-react';
+import { Ban, Boxes, ChevronDown, ChevronRight, GitCompare, Undo2 } from 'lucide-react';
 import { api } from '../services/api';
-import { ModelVersion, Site, Task } from '../types';
+import { ActivationCheck, Gate, ModelVersion, Site, Task, User } from '../types';
 import { ErrorNotice, Loading, PageHeader, StatusPill } from '../components/Common';
 import {
   Badge, ConfirmDialog, EmptyState, GateBadge, GateChecklist, KeyValues, Lifecycle, maxEpsilon, operatingPoint,
@@ -22,7 +22,8 @@ const metricCell = (value: number | null | undefined, asPct = false) =>
   value === null || value === undefined ? NOT_RECORDED : asPct ? pct(value, 1) : fmt(value);
 
 const VersionStatus: React.FC<{ v: ModelVersion }> = ({ v }) =>
-  v.active ? <Badge tone="blue">Active</Badge>
+  v.revoked ? <Badge tone="red" title={`Model revoked and unavailable for activation${v.revoked_reason ? `: ${v.revoked_reason}` : ''}`}>Revoked</Badge>
+    : v.active ? <Badge tone="blue">Active</Badge>
     : v.withdrawn ? <Badge tone="amber" title={v.withdrawn_reason}>Withdrawn</Badge>
     : v.status === 'released' ? <Badge tone="green">Released</Badge> : <Badge tone="red">Rejected</Badge>;
 
@@ -31,13 +32,53 @@ const VersionStatus: React.FC<{ v: ModelVersion }> = ({ v }) =>
 export const rollbackTarget = (versions: ModelVersion[], active: ModelVersion | undefined): ModelVersion | undefined => {
   if (!active) return undefined;
   const earlier = versions
-    .filter((v) => v.task === active.task && v.status === 'released' && !v.withdrawn && v.version < active.version)
+    .filter((v) => v.task === active.task && v.status === 'released' && !v.withdrawn && !v.revoked && v.version < active.version)
     .sort((a, b) => b.version - a.version);
   return earlier.find((v) => v.version_id === active.replaced) ?? earlier[0];
 };
 
+const SIGNATURE: Record<string, [string, 'green' | 'amber' | 'red']> = {
+  verified: ['Verified', 'green'],
+  verified_shared_key: ['Shared key (older)', 'amber'],
+  invalid: ['Invalid', 'red'],
+  missing_file: ['File missing', 'red'],
+};
+
+const SignatureBadge: React.FC<{ v: ModelVersion }> = ({ v }) => {
+  const [label, tone] = SIGNATURE[v.signature_status || ''] || ['Unknown', 'grey' as const];
+  return <Badge tone={tone as 'green'} title={v.signature_status === 'verified' ? `Signed by the federation key ${v.key_id}` :
+    v.signature_status === 'verified_shared_key' ? 'Signed before public-key signing, with the shared key' : 'Failed integrity verification'}>{label}</Badge>;
+};
+
+const ACTIVATION_CHECKS: Record<string, string> = {
+  release_gate: 'Release gate', privacy: 'Privacy budget', revocation: 'Not revoked', signature: 'Federation signature', health: 'Health check',
+};
+
+const VALIDATION_TONE = { passed: 'green', failed: 'red', baseline: 'grey' } as const;
+
+const HospitalValidation: React.FC<{ v: ModelVersion; names: Record<string, string> }> = ({ v, names }) => {
+  const rows = Object.entries(v.hospital_validation || {});
+  if (rows.length === 0) return <p className="small muted">No hospital validation is recorded for this version.</p>;
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <thead><tr><th>Hospital</th><th>Validation</th><th>Detail</th></tr></thead>
+        <tbody>
+          {rows.map(([siteId, r]) => (
+            <tr key={siteId}>
+              <td>{names[siteId] || siteId}</td>
+              <td><Badge tone={VALIDATION_TONE[r.status]}>{r.status === 'baseline' ? 'No version in use to compare' : r.status === 'passed' ? 'Passed' : 'Failed'}</Badge></td>
+              <td className="small secondary">{r.detail}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
 // ---------------------------------------------------------------------------------------------
-// Site administrator
+// Super administrator
 // ---------------------------------------------------------------------------------------------
 
 const VersionDetails: React.FC<{ v: ModelVersion; names: Record<string, string> }> = ({ v, names }) => {
@@ -57,6 +98,8 @@ const VersionDetails: React.FC<{ v: ModelVersion; names: Record<string, string> 
         ['Participating sites', cfg.site_ids.map((s) => names[s] || s).join(', ')],
         ['Max epsilon', maxEpsilon(v.metrics.sites) === null ? 'no DP' : fmt(maxEpsilon(v.metrics.sites), 2)],
         ['Activated', v.activated_at ? `${dateTime(v.activated_at)} by ${v.activated_by}` : 'Never'],
+        ['Signature', <><SignatureBadge v={v} />{v.key_id && <span className="sub mono">key {v.key_id}</span>}</>],
+        ...(v.revoked ? [['Revoked', `${v.revoked_at ? dateTime(v.revoked_at) : ''} by ${v.revoked_by}: ${v.revoked_reason}`] as [string, React.ReactNode]] : []),
         ...(v.restored_from ? [['Restored', `by rolling back ${v.restored_from}`] as [string, React.ReactNode]] : []),
         ...(v.withdrawn ? [['Withdrawn', `${dateTime(v.withdrawn_at!)} by ${v.withdrawn_by}: ${v.withdrawn_reason}`] as [string, React.ReactNode]] : []),
       ]} />
@@ -99,6 +142,9 @@ const VersionDetails: React.FC<{ v: ModelVersion; names: Record<string, string> 
       )}
       <Section title="Release gate" actions={<GateBadge gate={v.gate} />}>
         <GateChecklist gate={v.gate} />
+      </Section>
+      <Section title="Hospital validation" hint="Each hospital's held-out result compared with the version in use when this one was trained">
+        <HospitalValidation v={v} names={names} />
       </Section>
     </div>
   );
@@ -149,6 +195,8 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
   const [comparing, setComparing] = useState<Task | null>(null);
   const [pending, setPending] = useState<ModelVersion | null>(null);
   const [rollingBack, setRollingBack] = useState<Task | null>(null);
+  const [revoking, setRevoking] = useState<ModelVersion | null>(null);
+  const [checks, setChecks] = useState<ActivationCheck[] | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,6 +220,31 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
       await api.activate(pending.version_id);
       setMessage(`${pending.version_id} is now the active ${TASK_LABELS[pending.task]} model on this node.`);
       setPending(null);
+      reload();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openActivation = (v: ModelVersion) => {
+    setMessage(null);
+    setChecks(null);
+    setPending(v);
+    api.activationChecks(v.version_id).then(setChecks).catch((e) => setError(e.message));
+  };
+
+  const confirmRevoke = async () => {
+    if (!revoking) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { restored } = await api.revoke(revoking.version_id, reason.trim());
+      setMessage(`${revoking.version_id} was revoked and can no longer be activated anywhere.` +
+        (revoking.active ? (restored ? ` ${restored.version_id} is active again.` : ' No earlier trusted version was available, so no model is active.') : ''));
+      setRevoking(null);
+      setReason('');
       reload();
     } catch (err) {
       setError((err as Error).message);
@@ -251,7 +324,7 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
                     <tr>
                       {list.length > 1 && <th aria-label="Compare" />}
                       <th>Version</th><th>Created</th><th>Training</th><th className="num">{METRIC_LABELS[metric]}</th>
-                      <th className="num">Max epsilon</th><th>Release gate</th><th>SHA-256</th><th>Status</th><th className="right">Actions</th>
+                      <th className="num">Max epsilon</th><th>Release gate</th><th>Signature</th><th>Status</th><th className="right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -274,7 +347,7 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
                             <td className="num">{fmt(v.metrics.consortium[metric])}</td>
                             <td className="num">{eps === null ? '-' : fmt(eps, 2)}</td>
                             <td><GateBadge gate={v.gate} /></td>
-                            <td className="mono small" title={v.sha256}>{v.sha256.slice(0, 10)}…</td>
+                            <td className="nowrap"><SignatureBadge v={v} /><span className="sub mono" title={v.sha256}>{v.sha256.slice(0, 10)}…</span></td>
                             <td className="nowrap">
                               <VersionStatus v={v} />
                               {v.active && v.activated_by && <span className="sub">by {v.activated_by}</span>}
@@ -285,9 +358,14 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
                                 <button className="btn btn-small" aria-expanded={open} onClick={() => setExpanded(open ? null : v.version_id)}>
                                   {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Details
                                 </button>
-                                {v.status === 'released' && !v.active && (
-                                  <button className="btn btn-small btn-primary" onClick={() => { setMessage(null); setPending(v); }}>
-                                    {isRollBack(v) ? 'Restore' : 'Activate'}
+                                {v.status === 'released' && !v.active && !v.revoked && (
+                                  <button className="btn btn-small btn-primary" onClick={() => openActivation(v)}>
+                                    {isRollBack(v) ? 'Restore' : 'Request activation'}
+                                  </button>
+                                )}
+                                {!v.revoked && (
+                                  <button className="btn btn-small" title="Stop trusting this version everywhere" onClick={() => { setMessage(null); setReason(''); setRevoking(v); }}>
+                                    <Ban size={14} /> Revoke
                                   </button>
                                 )}
                               </div>
@@ -334,6 +412,29 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
         );
       })()}
 
+      {revoking && (
+        <ConfirmDialog
+          title={`Revoke ${revoking.version_id}?`}
+          confirmLabel={`Revoke ${revoking.version_id}`}
+          busy={busy}
+          confirmDisabled={reason.trim().length < 3}
+          onCancel={() => { setRevoking(null); setReason(''); setError(null); }}
+          onConfirm={confirmRevoke}
+        >
+          <p className="small secondary">
+            Revocation means this version must no longer be trusted anywhere: it can never be activated or restored again, and every
+            hospital refuses to load it. {revoking.active ? `It is active, so the previous trusted ${TASK_LABELS[revoking.task]} version is restored first.` : ''}
+            {' '}The federation signs the revocation so hospitals can verify it. This cannot be undone.
+          </p>
+          <label className="field">
+            Reason (recorded in the audit log and the signed revocation)
+            <textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)}
+                      placeholder="For example: calibration error found in post-release review" />
+          </label>
+          <ErrorNotice error={error} />
+        </ConfirmDialog>
+      )}
+
       {pending && (() => {
         const current = activeFor(pending.task);
         const metric = headlineMetric(pending.task);
@@ -343,12 +444,21 @@ const AdminVersions: React.FC<{ versions: ModelVersion[]; names: Record<string, 
         );
         return (
           <ConfirmDialog
-            title={`${rollBack ? 'Restore' : 'Activate'} ${pending.version_id}?`}
+            title={`${rollBack ? 'Restore' : 'Request activation of'} ${pending.version_id}?`}
             confirmLabel={rollBack ? `Restore ${pending.version_id}` : `Activate ${pending.version_id}`}
             busy={busy}
+            confirmDisabled={!checks || checks.some((c) => !c.passed)}
             onCancel={() => { setPending(null); setError(null); }}
             onConfirm={confirm}
           >
+            <div className="stack" style={{ gap: '0.35rem' }}>
+              <div className="kv-label">Federation checks</div>
+              {!checks ? <span className="small muted">Checking release gate, privacy, revocation, signature and health…</span> : (
+                <GateChecklist gate={{ passed: checks.every((c) => c.passed), compared_with: null,
+                  checks: checks.map((c) => ({ ...c, check: ACTIVATION_CHECKS[c.check] || c.check })) } as Gate} />
+              )}
+              {checks?.some((c) => !c.passed) && <div className="notice notice-error small">This version cannot be activated: the federation refuses activation unless every check passes.</div>}
+            </div>
             <p className="small secondary">
               New assessments on this node will use {pending.version_id} for {TASK_LABELS[pending.task]} as soon as you confirm.
               Earlier assessments keep the version they were made with. The change is recorded in the audit log and can be reversed.
@@ -467,7 +577,89 @@ const ClinicianVersions: React.FC<{ versions: ModelVersion[] }> = ({ versions })
   );
 };
 
-export const ModelVersionsPage: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
+// ---------------------------------------------------------------------------------------------
+// Hospital administrator: deployment and evaluation at their own hospital
+// ---------------------------------------------------------------------------------------------
+
+const HospitalVersions: React.FC<{ versions: ModelVersion[]; siteId: string }> = ({ versions, siteId }) => {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const names = { [siteId]: 'Your hospital' };
+  return (
+    <>
+      <div className="grid-2">
+        {TASKS.map((task) => {
+          const active = versions.find((v) => v.task === task && v.active);
+          const metric = headlineMetric(task);
+          const own = active?.metrics.sites[siteId];
+          const validation = active?.hospital_validation?.[siteId];
+          return (
+            <div className="card stack" key={task}>
+              <div className="card-title" style={{ marginBottom: 0 }}>
+                <div><div className="stat-label">Deployed at your hospital</div><h2>{TASK_TITLES[task]}</h2></div>
+                {active && <Badge tone="blue">Active</Badge>}
+              </div>
+              {!active ? <EmptyState title="No active model">Assessments for this task are unavailable until the federation activates a released version.</EmptyState> : (
+                <>
+                  <KeyValues items={[
+                    ['Version', <span className="mono">{active.version_id}</span>],
+                    ['Activated', active.activated_at ? `${dateTime(active.activated_at)} by ${active.activated_by}` : 'Never'],
+                    ['Signature', <SignatureBadge v={active} />],
+                    ['Your hospital took part', active.participated ? 'Yes' : 'No (trained by the other hospitals)'],
+                    [`Your hospital's ${METRIC_LABELS[metric]}`, own ? <span className="mono">{fmt(own[metric])}</span> : 'not evaluated here'],
+                    ['Your hospital\'s validation', validation ? <Badge tone={VALIDATION_TONE[validation.status]}>{validation.status === 'baseline' ? 'No version in use to compare' : validation.status === 'passed' ? 'Passed' : 'Failed'}</Badge> : 'not available'],
+                  ]} />
+                  {active.restored_from && <div className="notice notice-warn small">{active.restored_from} was withdrawn; this version was restored.</div>}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="card">
+        <div className="card-title"><h2>Versions and your hospital's evaluation</h2><span className="small muted">Only your hospital's results are shown</span></div>
+        {versions.length === 0 ? <EmptyState title="No versions yet">A version is stored when a federated training run finishes.</EmptyState> : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Version</th><th>Created</th><th>Took part</th><th className="num">Your result</th><th className="num">Your epsilon</th>
+                <th>Your validation</th><th>Release gate</th><th>Signature</th><th>Status</th><th className="right">Details</th></tr></thead>
+              <tbody>
+                {versions.map((v) => {
+                  const own = v.metrics.sites[siteId];
+                  const validation = v.hospital_validation?.[siteId];
+                  const open = expanded === v.version_id;
+                  return (
+                    <React.Fragment key={v.version_id}>
+                      <tr className={open ? 'selected-row' : undefined}>
+                        <td className="mono nowrap">{v.version_id}</td>
+                        <td className="small nowrap">{dateTime(v.created_at)}</td>
+                        <td>{v.participated ? 'Yes' : <span className="muted">No</span>}</td>
+                        <td className="num">{own ? fmt(own[headlineMetric(v.task)]) : '-'}</td>
+                        <td className="num">{own && typeof own.epsilon === 'number' ? fmt(own.epsilon, 2) : '-'}</td>
+                        <td>{validation ? <Badge tone={VALIDATION_TONE[validation.status]}>{validation.status === 'baseline' ? 'No version in use to compare' : validation.status === 'passed' ? 'Passed' : 'Failed'}</Badge> : <span className="muted">-</span>}</td>
+                        <td><GateBadge gate={v.gate} /></td>
+                        <td><SignatureBadge v={v} /></td>
+                        <td className="nowrap"><VersionStatus v={v} /></td>
+                        <td className="right"><button className="btn btn-small" aria-expanded={open} onClick={() => setExpanded(open ? null : v.version_id)}>
+                          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Details</button></td>
+                      </tr>
+                      {open && <tr className="detail-row"><td colSpan={10}><VersionDetails v={v} names={names} /></td></tr>}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="small muted" style={{ marginTop: '0.75rem' }}>
+          Activation, rollback and revocation are decided by the federation's super administrator; every request is checked against the
+          release gate, the privacy budget, the federation signature and the revocation list.
+        </p>
+      </div>
+    </>
+  );
+};
+
+export const ModelVersionsPage: React.FC<{ isAdmin: boolean; user: User }> = ({ isAdmin, user }) => {
   const [versions, setVersions] = useState<ModelVersion[] | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -483,12 +675,16 @@ export const ModelVersionsPage: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) =
     <div className="page admin-page">
       <PageHeader icon={<Boxes size={28} />} title="Model versions">
           {isAdmin
-            ? 'Review, compare and activate model versions for this node. Earlier released versions can be restored at any time.'
+            ? 'Model lifecycle across the federation: release gate, hospital validation, signatures, activation, rollback and revocation.'
+            : user.role === 'HOSPITAL_ADMIN'
+            ? 'The model deployed at your hospital and how each version performed on your hospital\'s evaluation patients.'
             : 'The model currently used for assessments on this node, and how it performed in evaluation.'}
       </PageHeader>
       {error && !versions ? <ErrorNotice error={`Could not load model versions: ${error}`} /> : !versions ? (
         <div className="card"><Loading what="Loading model versions" /></div>
-      ) : isAdmin ? <AdminVersions versions={versions} names={names} reload={load} /> : <ClinicianVersions versions={versions} />}
+      ) : isAdmin ? <AdminVersions versions={versions} names={names} reload={load} />
+        : user.role === 'HOSPITAL_ADMIN' && user.hospital_id ? <HospitalVersions versions={versions} siteId={user.hospital_id} />
+        : <ClinicianVersions versions={versions} />}
     </div>
   );
 };

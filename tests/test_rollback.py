@@ -120,8 +120,10 @@ def test_administrator_rolls_back_and_clinician_cannot(client):
     response = client.post("/api/model-versions/rollback/progression", json=body, headers=admin)
     assert response.status_code == 200, response.text
     assert response.json()["restored"]["version_id"] == first["model_version"]
-    versions = _versions(client, clinician)  # clinicians can see what is active and what was withdrawn
+    versions = _versions(client, admin)
     assert versions[first["model_version"]]["active"] and versions[second["model_version"]]["withdrawn"]
+    assert versions[second["model_version"]]["lifecycle"] == "WITHDRAWN"
+    assert list(_versions(client, clinician)) == [first["model_version"]]  # clinicians see only what is in use
     # Nothing earlier than the first version: refused rather than leaving the node without a model.
     assert client.post("/api/model-versions/rollback/progression", json=body, headers=admin).status_code == 409
     log = client.get("/api/audit?limit=20", headers=admin).json()
@@ -129,7 +131,9 @@ def test_administrator_rolls_back_and_clinician_cannot(client):
     assert entry["target"] == second["model_version"] and entry["detail"]["restored"] == first["model_version"]
 
 
-def test_scheduler_rolls_back_a_version_that_fails_after_activation(client, monkeypatch):
+def test_scheduler_does_not_activate_a_version_that_fails_its_health_check(client, monkeypatch):
+    """The scheduler's activation goes through the same validated path as an administrator's: a version
+    that fails the health check is refused before it goes live, and the current version stays active."""
     from backend.services import clinical_service
     from backend.services.consortium_service import consortium
 
@@ -139,11 +143,12 @@ def test_scheduler_rolls_back_a_version_that_fails_after_activation(client, monk
     monkeypatch.setattr(ModelRegistry, "health_check", lambda self, version_id: (_ for _ in ()).throw(RegistryError("NaN output")))
     run = {"run_id": new["run_id"], "model_version": new["model_version"], "config": {"task": "progression"}}
     consortium._activate_latest(run)
-    assert run["auto_activated"] and run["auto_rolled_back"] and run["active_version"] == before
+    assert run["auto_activated"] is False and "NaN output" in run["activation_refused"]
     versions = _versions(client, admin)
-    assert versions[before]["active"] and versions[new["model_version"]]["withdrawn"]
-    assert versions[new["model_version"]]["withdrawn_by"] == "scheduler"
-    assert "NaN output" in versions[new["model_version"]]["withdrawn_reason"]
+    assert versions[before]["active"] and not versions[new["model_version"]]["active"]
+    log = client.get("/api/audit?limit=20", headers=admin).json()
+    refused = next(e for e in log if e["action"] == "model_activation_rejected")
+    assert refused["target"] == new["model_version"] and refused["actor"] == "scheduler"
 
 
 def test_an_active_version_that_no_longer_loads_is_rolled_back_during_an_assessment(client):
@@ -163,5 +168,5 @@ def test_an_active_version_that_no_longer_loads_is_rolled_back_during_an_assessm
     response = client.post(f"/api/visits/{visit['id']}/assessments", headers=clinician)
     assert response.status_code == 201, response.text
     assert response.json()["result"]["results"]["progression"]["model_version"] == good
-    assert reg.get(bad)["withdrawn"] and reg.get(bad)["withdrawn_by"] == "system"
+    assert reg.get(bad)["withdrawn"] and reg.get(bad)["withdrawn_by"] == "agent-hospital_a"
     json.dumps(response.json())  # serialisable as stored

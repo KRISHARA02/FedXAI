@@ -56,7 +56,7 @@ export const Login: React.FC<{ onSignedIn: (user: User) => void }> = ({ onSigned
         <section className="card login-card stack">
           <div>
             <h2>Sign in to your clinical node</h2>
-            <p className="small secondary" style={{ marginTop: '0.25rem' }}>Clinicians and site administrators of this hospital.</p>
+            <p className="small secondary" style={{ marginTop: '0.25rem' }}>Clinicians, hospital administrators and the federation's super administrator.</p>
           </div>
           <form className="stack" onSubmit={submit}>
             <label className="field">
@@ -79,7 +79,8 @@ export const Login: React.FC<{ onSignedIn: (user: User) => void }> = ({ onSigned
             </button>
           </form>
           <div className="well small secondary">
-            Development accounts: <code>dr.rao</code> (clinician) and <code>admin</code> (site administrator). The password is
+            Development accounts: <code>dr.rao</code> (clinician), <code>admin.a</code> / <code>admin.b</code> (hospital
+            administrators) and <code>admin</code> (super administrator). The password is
             set with <code>FEDXAI_DEMO_PASSWORD</code> when the node first starts.
           </div>
           <SyntheticDataNotice />

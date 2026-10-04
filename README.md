@@ -366,11 +366,18 @@ interactive docs at `http://localhost:8000/docs`):
 | POST | `/visits/{id}/what-if` | any | Assess edited values without saving |
 | POST | `/assessments/{id}/feedback` | any | agree / uncertain / disagree |
 | GET | `/assessments/{id}/report` | any | HTML report download |
-| GET | `/consortium/sites`, `/consortium/runs`, `/consortium/runs/{id}` | any | Sites and runs |
-| POST | `/consortium/runs`, `/consortium/runs/{id}/stop` | ADMIN | Start / stop training |
-| GET | `/model-versions`; POST `/model-versions/{id}/activate` | any / ADMIN | Registry; activate or restore an earlier version |
-| POST | `/model-versions/rollback/{task}` (`{"reason": ...}`) | ADMIN | Withdraw the active version and restore the one it replaced |
-| GET | `/audit`, `/audit/verify` | ADMIN | Audit log and chain check |
+| GET | `/consortium/sites`, `/consortium/runs`, `/consortium/runs/{id}` | scoped by role | Sites (with Site Agent status) and runs |
+| POST | `/consortium/sites/{id}/participation`, `/automation`, `/agent/check` | own hospital's administrator | Training participation, Site Agent automation, run checks |
+| POST | `/consortium/runs`, `/consortium/runs/{id}/stop` | SUPER_ADMIN | Start / stop training |
+| GET | `/model-versions`; POST `/model-versions/{id}/activate` | scoped / SUPER_ADMIN | Registry; activation request (validated) |
+| POST | `/model-versions/rollback/{task}`, `/model-versions/{id}/revoke` (`{"reason": ...}`) | SUPER_ADMIN | Roll back / revoke (signed) |
+| POST | `/federation/heartbeat` | Site Agent token | Operational status of a hospital's Site Agent |
+| GET / PUT | `/federation/policy`; GET `/federation/public-key`, `/federation/revocations` | see docs | Policy (tighten-only), signing key, signed revocations |
+| GET | `/reports/global`, `/reports/site`, `/reports/clinical` | by role | Role-scoped reports |
+| GET | `/audit`, `/audit/verify` | SUPER_ADMIN (all) / HOSPITAL_ADMIN (own hospital) | Audit log and chain check |
+
+Roles, hospital tenancy, the Site Agent, training participation, signing, rollback and revocation are
+described in [docs/GOVERNANCE.md](docs/GOVERNANCE.md).
 
 Errors use FastAPI's `{"detail": "..."}` format: 400 invalid value, 401 not signed in, 403
 wrong role, 404 not found, 409 conflict (run already running, version not released), 422
@@ -422,9 +429,11 @@ uvicorn backend.main:app --app-dir app --host 127.0.0.1 --port 8000
 cd app/frontend && npm run dev      # http://localhost:5173
 ```
 
-Sign in as `admin` (site administrator) or `dr.rao` (clinician). The password is the value
+Sign in as `admin` (super administrator: federation, training, model lifecycle), `admin.a` / `admin.b`
+(hospital administrators of hospitals A and B: Site Agent, participation, local reports) or `dr.rao`
+(clinician at hospital A). The password is the value
 of `FEDXAI_DEMO_PASSWORD` (default `fedxai-demo`) when the node first starts. To add accounts:
-`python -m scripts.create_user <username> "<full name>" CLINICIAN|ADMIN`.
+`python -m scripts.create_user <username> "<full name>" CLINICIAN|HOSPITAL_ADMIN|SUPER_ADMIN [--hospital hospital_a]`.
 
 A new node has no active model. Train one as `admin` (about 10 seconds), activate it, then
 assess patients as `dr.rao`.
@@ -493,6 +502,7 @@ The structured-feature pipeline is covered by these files:
 | `test_egress_guard.py` | Allow-list accepts valid payloads and rejects nine kinds of leak, and calibration payloads that could carry more; canary identifiers never appear in recorded traffic |
 | `test_federated_scaffold.py` | SCAFFOLD equals FedAvg in round 1 and differs after; sample-weighted aggregation; payload contents; vectorised per-patient gradients equal one backward pass per patient; accountant behaviour; release gate rejects non-DP models and compares against the active version |
 | `test_calibration.py` | Calibration fitted from site sums equals pooled maximum likelihood (Platt and temperature); the threshold meets specificity 0.70 on pooled validation counts; Brier and calibration error; a run keeps training, validation and test apart and stores the calibration in the artefact |
+| `test_governance.py` | Roles and hospital scoping, patient records only for the node's clinicians, Site Agent identity and heartbeat egress checks, automation pause, skip / pause / readiness-blocked participation, record-count confirmation, tighten-only policy, Ed25519 signatures, activation refused without the release gate or with a bad signature, signed revocation (forged ones ignored), scoped model views, reports and audit, request ids, database migration |
 | `test_rollback.py` | Roll back restores the replaced version, skips versions that fail their health check, never restores a withdrawn one and withdraws the failed version even with nothing to restore; administrators only, reason required; the scheduler rolls back a version that fails after activation; an artefact that no longer loads is rolled back during an assessment |
 | `test_shap_and_registry.py` | Shapley values match the closed form for a linear model, add up and are deterministic; a measurement nobody has gets no credit; activation and roll back; rejected versions cannot be activated; tampered or wrongly signed artefacts are refused; artefacts hold no patient data; two nodes give identical output |
 | `test_adni_cohort.py` | ADNI builder on hand-made ADNI-shaped tables: 24-month labels, baseline matching and screening window, "not done" codes, Elecsys clipping, failed segmentations, FreeSurfer calibration, MoCA scored from items, whole sites per node |

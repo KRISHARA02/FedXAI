@@ -1,4 +1,4 @@
-export type Role = 'CLINICIAN' | 'ADMIN';
+export type Role = 'SUPER_ADMIN' | 'HOSPITAL_ADMIN' | 'CLINICIAN';
 export type Stage = 'CN' | 'MCI' | 'AD';
 export type Feedback = 'agree' | 'uncertain' | 'disagree';
 export type Task = 'progression' | 'staging';
@@ -8,6 +8,10 @@ export interface User {
   username: string;
   full_name: string;
   role: Role;
+  /** null for the super administrator, who belongs to no hospital. */
+  hospital_id: string | null;
+  /** Permissions granted by the role (backend.core.permissions); the backend enforces them. */
+  permissions: string[];
 }
 
 export interface FeatureSpec {
@@ -130,6 +134,66 @@ export interface Site {
   missing_value_rate: number;
   dataset: string;
   last_participation: { run_id: string; at: string } | null;
+  /** Operational fields: present for administrators. */
+  code?: string;
+  status?: 'active' | 'disabled';
+  participation?: 'ACTIVE' | 'PAUSED';
+  skip_next_round?: { reason: string; at: string; by: string } | null;
+  automation_enabled?: boolean;
+  last_training?: string | null;
+  last_successful_training?: string | null;
+  agent?: AgentStatus;
+  /** The Site Agent's detailed local checks: only for the hospital's own administrator. */
+  local_checks?: LocalChecks | null;
+}
+
+export interface Heartbeat {
+  site_id: string;
+  agent_id: string;
+  agent_version: string;
+  online: boolean;
+  current_model_version: Partial<Record<Task, string | null>>;
+  last_training_time: string | null;
+  last_successful_training: string | null;
+  data_readiness_status: 'ready' | 'warning' | 'blocked' | 'unknown';
+  readiness_issues: string[];
+  drift_status: 'ok' | 'alert' | 'no_baseline' | 'unknown';
+  drift_signals: string[];
+  drift_features: string[];
+  automation_enabled: boolean;
+  timestamp: string;
+}
+
+export interface AgentStatus {
+  state: 'online' | 'stale' | 'never_reported';
+  last_heartbeat: string | null;
+  via?: 'in-process' | 'api';
+  heartbeat: Heartbeat | null;
+}
+
+export interface ReadinessCheck { check: string; passed: boolean; blocking: boolean; detail: string }
+
+export interface LocalChecks {
+  site_id: string;
+  readiness: {
+    status: 'ready' | 'warning' | 'blocked';
+    issues: string[];
+    checks: ReadinessCheck[];
+    record_count: number | null;
+    labelled: number | null;
+    checked_at: string;
+  };
+  drift: {
+    status: 'ok' | 'alert' | 'no_baseline' | 'unknown';
+    signals: Array<{ signal: string; feature: string | null; value: number }>;
+    checked_at: string;
+  };
+}
+
+export interface FederationPolicy {
+  policy: { max_epsilon: number; gate_tolerance: number; auto_activate_scheduled: boolean };
+  platform_limits: { max_epsilon: number; gate_tolerance: number };
+  site_agent: Record<string, number>;
 }
 
 export type ScanPlane = 'axial' | 'coronal' | 'sagittal';
@@ -295,7 +359,21 @@ export interface ModelVersion {
   withdrawn_reason?: string;
   /** Set when this version was reactivated by rolling back the named version. */
   restored_from?: string;
+  /** Lifecycle as reported by the federation. */
+  lifecycle?: 'ACTIVE' | 'RELEASED' | 'REJECTED' | 'WITHDRAWN' | 'REVOKED';
+  revoked?: boolean;
+  revoked_at?: string;
+  revoked_by?: string;
+  revoked_reason?: string;
+  signature_status?: 'verified' | 'verified_shared_key' | 'invalid' | 'missing_file';
+  key_id?: string;
+  /** Per hospital: did its held-out result stay within the release-gate tolerance? (own hospital only for hospital administrators) */
+  hospital_validation?: Record<string, { status: 'passed' | 'failed' | 'baseline'; detail: string }>;
+  /** Hospital administrator view: whether their hospital took part in training this version. */
+  participated?: boolean;
 }
+
+export interface ActivationCheck { check: string; passed: boolean; detail: string }
 
 export interface AuditEntry {
   id: number;
@@ -309,7 +387,7 @@ export interface AuditEntry {
 export interface SessionActivity {
   username: string;
   full_name: string;
-  role: 'CLINICIAN' | 'ADMIN';
+  role: Role;
   signed_in_at: string;
   last_active_at: string;
   signed_out_at: string | null;
@@ -381,4 +459,80 @@ export interface RunSummary {
   model_version: string | null;
   model_status: 'released' | 'rejected' | null;
   auto_activated: boolean;
+}
+
+export interface RunLine {
+  run_id: string;
+  task: Task;
+  status: string;
+  trigger: string;
+  started_at: string;
+  finished_at: string | null;
+  metric: string;
+  consortium_score: number | null;
+  model_version: string | null;
+  model_status: string | null;
+  gate_passed: boolean | null;
+  dp_enabled: boolean;
+  participation: Record<string, string>;
+  max_epsilon?: number | null;
+  site_scores?: Record<string, number | null>;
+  site_score?: number | null;
+  site_epsilon?: number | null;
+  site_local_only?: number | null;
+  site_validation?: boolean | null;
+}
+
+export interface HospitalLine {
+  site_id: string;
+  name: string;
+  location: string;
+  participation: 'ACTIVE' | 'PAUSED';
+  skip_next_round: boolean;
+  automation_enabled: boolean;
+  last_successful_training: string | null;
+  agent_state: AgentStatus['state'];
+  last_heartbeat: string | null;
+  data_readiness: string;
+  readiness_issues: string[];
+  drift: string;
+  drift_features: string[];
+}
+
+export interface GlobalReport {
+  generated_at: string;
+  policy: FederationPolicy['policy'];
+  hospitals: HospitalLine[];
+  disabled_hospitals: RemovedSite[];
+  training: { total: number; last_30_days: number; by_status: Record<string, number>; by_trigger: Record<string, number>; recent: RunLine[] };
+  performance: Record<Task, RunLine | null>;
+  release_gate: { passed: number; failed: number };
+  lifecycle: { by_stage: Record<string, number>; active: Record<Task, string | null>; revocations: number };
+  drift_alerts: AuditEntry[];
+  security_events: { counts_30_days: Record<string, number>; recent: AuditEntry[]; payloads_blocked_in_training: number };
+  audit_summary: { counts_30_days: Record<string, number>; chain: { intact: boolean; entries: number; first_broken_id: number | null } };
+}
+
+export interface SiteReport {
+  generated_at: string;
+  hospital: HospitalLine | { site_id: string; disabled: true };
+  local_checks: LocalChecks | null;
+  training: RunLine[];
+  deployment: {
+    active: Record<Task, string | null>;
+    versions: Array<{ version_id: string; task: Task; active: boolean; status: string; withdrawn: boolean; revoked: boolean;
+      site_score: number | null; site_epsilon: number | null; metric: string; created_at: string }>;
+  };
+  agent_activity: AuditEntry[];
+  audit: AuditEntry[];
+}
+
+export interface ClinicalReport {
+  generated_at: string;
+  node: string;
+  models: Array<{ task: Task; title: string; active: null | {
+    version_id: string; created_at: string; activated_at: string | null; hospitals: number;
+    metrics: Record<string, number | null>; restored_from: string | null; differential_privacy: boolean } }>;
+  limitations: string[];
+  explanations: string;
 }

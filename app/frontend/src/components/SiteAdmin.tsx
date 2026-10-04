@@ -1,7 +1,7 @@
 /** Building blocks shared by the Sites, Model versions and Reports pages. */
 import React, { useEffect, useRef } from 'react';
 import { CheckCircle2, ShieldCheck, XCircle } from 'lucide-react';
-import { Gate, ModelVersion, RunConfig, Task } from '../types';
+import { AgentStatus, Gate, ModelVersion, RunConfig, Task } from '../types';
 import { Pill } from './Common';
 import { ALGORITHM_LABELS } from './format';
 import '../styles/site-admin.css';
@@ -85,13 +85,16 @@ export const GateChecklist: React.FC<{ gate: Gate }> = ({ gate }) => (
   </ul>
 );
 
-const STAGES = ['Training', 'Evaluation', 'Release gate', 'Released', 'Active'] as const;
+const STAGES = ['Training', 'Evaluation', 'Release gate', 'Released', 'Hospital validation', 'Active'] as const;
 
-/** Where a version is in Training -> Evaluation -> Release gate -> Released -> Active. */
+/** Where a version is in Training -> Evaluation -> Release gate -> Released -> Hospital validation -> Active.
+ * Hospital validation is each participating hospital's held-out check against the version in use, done in the
+ * release gate, plus the activation checks (signature, revocation, health) when activation is requested. */
 export const Lifecycle: React.FC<{ version?: ModelVersion }> = ({ version }) => {
   // Every stored version has finished training and evaluation; a rejected one stopped at the gate.
-  const reached = !version ? -1 : version.active ? 4 : version.status === 'released' ? 3 : 2;
+  const reached = !version ? -1 : version.active ? 5 : version.status === 'released' ? 4 : 2;
   const failed = version?.status === 'rejected';
+  const ended = version?.lifecycle === 'REVOKED' ? 'Revoked' : version?.lifecycle === 'WITHDRAWN' ? 'Withdrawn' : null;
   return (
     <div className="lifecycle" aria-label="Model lifecycle">
       {STAGES.map((stage, i) => {
@@ -108,6 +111,7 @@ export const Lifecycle: React.FC<{ version?: ModelVersion }> = ({ version }) => 
           </React.Fragment>
         );
       })}
+      {ended && <><span className="arrow">→</span><span className="step failed">{ended}</span></>}
     </div>
   );
 };
@@ -143,3 +147,53 @@ export const ConfirmDialog: React.FC<{
     </div>
   );
 };
+
+// ---------------------------------------------------------------------------------------------
+// Hospital operations: Site Agent, readiness, drift, participation
+// ---------------------------------------------------------------------------------------------
+
+export const CHECK_LABELS: Record<string, string> = {
+  schema: 'Data schema',
+  required_values: 'Required values',
+  value_ranges: 'Impossible values',
+  labelled_patients: 'Labelled patients',
+  record_count: 'Record count',
+  model_inputs: "Active model's inputs",
+  missing_values: 'Missing values',
+  unreadable: 'Records readable',
+};
+
+export const DRIFT_LABELS: Record<string, string> = {
+  input_shift: 'Input distribution',
+  missing_pattern: 'Missing-value pattern',
+  prediction_shift: 'Predicted risk',
+  clinician_disagreement: 'Clinician disagreement',
+};
+
+export const hospitalLabel = (siteId: string) => `Hospital ${siteId.split('_').pop()?.toUpperCase()}`;
+
+export const AgentBadge: React.FC<{ state?: AgentStatus['state'] }> = ({ state }) =>
+  state === 'online' ? <Badge tone="green">Online</Badge>
+    : state === 'stale' ? <Badge tone="amber" title="Agent has not reported recently.">No recent heartbeat</Badge>
+    : <Badge tone="grey" title="Agent has not reported yet.">Not reported</Badge>;
+
+export const ReadinessBadge: React.FC<{ status?: string }> = ({ status }) =>
+  status === 'ready' ? <Badge tone="green">Ready</Badge>
+    : status === 'warning' ? <Badge tone="amber">Ready with warnings</Badge>
+    : status === 'blocked' ? <Badge tone="red" title="Training blocked due to data readiness validation.">Training blocked</Badge>
+    : <Badge tone="grey">Unknown</Badge>;
+
+export const DriftBadge: React.FC<{ status?: string }> = ({ status }) =>
+  status === 'ok' ? <Badge tone="green">No drift</Badge>
+    : status === 'alert' ? <Badge tone="amber">Drift alert</Badge>
+    : status === 'no_baseline' ? <Badge tone="grey" title="Drift is measured against the data at the hospital's last training.">No baseline yet</Badge>
+    : <Badge tone="grey">Unknown</Badge>;
+
+export const ParticipationBadge: React.FC<{ participation?: string; skipping?: boolean; automation?: boolean }> = ({ participation, skipping, automation }) => (
+  <>
+    {participation === 'PAUSED' ? <Badge tone="amber">Paused</Badge>
+      : skipping ? <Badge tone="amber" title="Hospital opted out of this training round.">Skipping next round</Badge>
+      : <Badge tone="green">Participating</Badge>}
+    {automation === false && <span className="sub">Automation paused</span>}
+  </>
+);

@@ -17,10 +17,11 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
     full_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('CLINICIAN', 'ADMIN')),
+    role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN', 'HOSPITAL_ADMIN', 'CLINICIAN')),
     password_hash TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    hospital_id TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
@@ -110,3 +111,42 @@ def init_db() -> None:
         # Patient names were added later; they stay in this node's database and are never part of training data.
         if "full_name" not in {row["name"] for row in conn.execute("PRAGMA table_info(patients)")}:
             conn.execute("ALTER TABLE patients ADD COLUMN full_name TEXT")
+        _migrate_roles(conn)
+
+
+def _migrate_roles(conn: sqlite3.Connection) -> None:
+    """Databases from before the role hierarchy allow only CLINICIAN and ADMIN and have no hospital.
+
+    The old ADMIN ran federated training, managed hospitals and activated models for the whole
+    consortium, which is the SUPER_ADMIN role now; clinicians belong to this node's hospital. SQLite
+    cannot change a CHECK constraint in place, so the table is copied (ids kept, sessions stay valid).
+    """
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()["sql"]
+    if "SUPER_ADMIN" in sql:
+        return
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.executescript(f"""
+        BEGIN;
+        CREATE TABLE users_new (
+            id INTEGER PRIMARY KEY,
+            username TEXT UNIQUE NOT NULL,
+            full_name TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN', 'HOSPITAL_ADMIN', 'CLINICIAN')),
+            password_hash TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            hospital_id TEXT
+        );
+        INSERT INTO users_new (id, username, full_name, role, password_hash, active, created_at, hospital_id)
+            SELECT id, username,
+                   CASE WHEN role = 'ADMIN' AND full_name = 'Site Administrator' THEN 'Federation Administrator' ELSE full_name END,
+                   CASE WHEN role = 'ADMIN' THEN 'SUPER_ADMIN' ELSE role END,
+                   password_hash, active, created_at,
+                   CASE WHEN role = 'ADMIN' THEN NULL ELSE '{settings.NODE_SITE_ID}' END
+            FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+        COMMIT;
+    """)
+    conn.execute("PRAGMA foreign_keys = ON")

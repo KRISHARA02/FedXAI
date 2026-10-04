@@ -53,20 +53,27 @@ FedXAI/
 │   │   │   ├── auth.py               sign in / sign out
 │   │   │   ├── clinical.py           patients, visits, MRI scans, assessments, feedback, reports
 │   │   │   ├── consortium.py         sites, federated training runs, remote training cycles
-│   │   │   ├── model_versions.py     list, activate, roll back model versions
+│   │   │   ├── model_versions.py     scoped versions; activation request, roll back, revoke
+│   │   │   ├── federation.py         Site Agent heartbeat, federation policy, public key, revocations
+│   │   │   ├── reports.py            role-scoped reports (global / hospital / clinical)
 │   │   │   ├── overview.py           dashboard numbers
 │   │   │   ├── audit_log.py          tamper-evident audit log
 │   │   │   └── health.py             "is the server up?"
 │   │   ├── services/             the logic behind the routes
 │   │   │   ├── clinical_service.py   run an assessment: load active model -> predict -> SHAP
-│   │   │   ├── consortium_service.py start training runs, monthly scheduler, auto-activation
+│   │   │   ├── consortium_service.py hospitals and their state, participation, training runs, scheduler
+│   │   │   ├── federation_service.py control plane: policy, heartbeats, agent identity
+│   │   │   ├── site_agent_service.py runs each hospital's Site Agent (checks, heartbeat)
+│   │   │   ├── lifecycle_service.py  the one validated path for activation, rollback, revocation
+│   │   │   ├── report_service.py     builds the role-scoped reports
 │   │   │   ├── remote_service.py     remote training cycles exchanged as files
 │   │   │   └── scan_service.py       MRI scans stored per visit, measured with FastSurfer
 │   │   ├── core/                 shared building blocks
 │   │   │   ├── config.py             settings (FEDXAI_* environment variables)
 │   │   │   ├── database.py           SQLite: accounts, patients, visits, assessments, audit
-│   │   │   ├── sessions.py           login sessions and roles (CLINICIAN / ADMIN)
-│   │   │   ├── audit.py              append-only, hash-chained audit log
+│   │   │   ├── sessions.py           login sessions (user carries role, hospital, permissions)
+│   │   │   ├── permissions.py        roles -> permissions, hospital scope checks
+│   │   │   ├── audit.py              append-only, hash-chained audit log (with request ids)
 │   │   │   ├── security.py           tokens for the gRPC transport
 │   │   │   └── seed.py               first start: demo accounts and demo patients
 │   │   └── schemas/              request/response shapes
@@ -98,7 +105,8 @@ FedXAI/
 │       ├── models/tabular_mlp.py     the neural network used by the app
 │       ├── federated/
 │       │   ├── federation.py         one full training run (see section 4)
-│       │   ├── egress.py             allow-list for everything that leaves a hospital
+│       │   ├── egress.py             allow-list for everything that leaves a hospital (incl. heartbeats)
+│       │   ├── site_agent.py         Site Agent checks: data readiness, drift, heartbeat
 │       │   ├── privacy.py            DP-SGD privacy accounting (epsilon)
 │       │   ├── remote.py             training with real remote sites via files
 │       │   └── transport/            gRPC client/server for a networked deployment
@@ -107,7 +115,8 @@ FedXAI/
 │       │   └── clinical_metrics.py   PR-AUC, recall, specificity, fairness by group
 │       ├── explainability/shapley.py SHAP values + plain-language summary
 │       ├── imaging/                  MRI scans: DICOM -> NIfTI, FastSurfer volumes, calibration
-│       └── model_registry.py         signed model versions, activation, health check, rollback
+│       ├── signing.py                Ed25519 federation key: sign (federation) / verify (hospitals)
+│       └── model_registry.py         signed versions, activation, health check, rollback, revocation
 │
 ├── scripts/                      command-line tools
 │   ├── build_adni_cohort.py          ADNI tables -> data/sites/<hospital>/records.csv
@@ -215,37 +224,39 @@ against this allow-list and blocks anything else (names, rows, unknown fields).
 
 ---
 
-## 5. Model lifecycle: activate, schedule, roll back
+## 5. Model lifecycle: activate, schedule, roll back, revoke
 
 ```mermaid
 stateDiagram-v2
     [*] --> Training
     Training --> Released: passes release gate
     Training --> Rejected: fails release gate
-    Released --> Active: admin activates, or the monthly scheduler activates it
-    Active --> Withdrawn: roll back (manual, or automatic on failure)
-    Withdrawn --> Active: admin re-activates deliberately
+    Released --> Active: activation request passes every check
+    Active --> Withdrawn: roll back (manual, or automatic when it fails to load)
+    Withdrawn --> Active: super administrator re-activates deliberately
     Active --> Released: a newer version is activated
+    Released --> Revoked: revoked (signed, permanent)
+    Active --> Revoked: revoked; the previous trusted version is restored first
 ```
 
-- **Manual activation:** a site administrator activates a released version on *Model versions*.
-  Any older released version can be brought back with *Restore*.
-- **Monthly scheduler** (`consortium_service.py`):
-  - on the 30th of each month (the last day in February) it retrains each task with the last
-    run's settings on the current hospitals;
-  - if the new version passes the release gate, it is **activated automatically**;
-  - it is then **health-checked**: does it load, pass its signature check, and return valid
-    probabilities?
-- **Rollback** (`ModelRegistry.rollback`): the active version is marked **Withdrawn** with a
-  reason, and the version it replaced becomes active again. That version is health-checked first;
-  if it fails, the next older one is tried. Rollback happens:
-  - **manually:** the admin clicks *Roll back* and enters a reason;
-  - **automatically:** when a scheduler-activated version fails its health check;
-  - **automatically:** when the active model file can't be loaded during an assessment (missing
-    or tampered). The assessment then continues with the restored version.
+- **Activation is a request** (`lifecycle_service.py`), by the super administrator or the monthly
+  scheduler. It goes ahead only if all five checks pass, otherwise it is refused and audited:
+  - release gate;
+  - privacy budget under the current policy;
+  - not revoked;
+  - federation signature;
+  - health check.
+- **Monthly scheduler** (`consortium_service.py`): on the 30th of each month (the last day in February)
+  it retrains each task with the last run's settings, on the hospitals that take part (§9). A released
+  version is put forward for activation through the same checks.
+- **Rollback**: the active version is marked **Withdrawn** with a reason, and the version it replaced
+  is restored after its own health check. It happens manually (*Roll back*, with a reason), or
+  automatically by the Site Agent when the active model file can't be loaded during an assessment,
+  unless the hospital paused automation.
+- **Revocation**: the version is no longer trusted anywhere. The federation signs a revocation
+  record. A revoked version can never be activated, restored or loaded.
 
-Every activation and rollback is written to the tamper-evident audit log. A withdrawn version is
-never restored automatically.
+Every change is in the tamper-evident audit log. Details: [GOVERNANCE.md](GOVERNANCE.md).
 
 ---
 
@@ -317,13 +328,19 @@ These are research results on ADNI participants, not clinical findings.
 
 ## 9. Who can do what
 
-| | Clinician | Site administrator |
-|---|---|---|
-| Overview, Patients, Assessments, Reports | ✅ | Overview, Reports |
-| Run assessments, record feedback, export reports | ✅ | — |
-| Federated training, general model training | — | ✅ |
-| Sites, Model versions (activate, restore, roll back) | — | ✅ |
-| Audit log | — | ✅ |
+| | Super administrator | Hospital administrator | Clinician |
+|---|---|---|---|
+| Hospital | none (federation) | one | one |
+| Overview, federated and general model training | ✅ | — | Overview only |
+| Sites | all hospitals: add, disable, policy | own hospital: Site Agent, automation, participation, readiness, drift | — |
+| Model versions | request activation, restore, roll back, revoke | own hospital's deployment and results (read-only) | — |
+| Reports | federation-wide | own hospital | assessment reports + model information |
+| Patients and assessments | — | — | ✅ (this node's hospital only) |
+| Audit log | all | own hospital | — |
+
+The **Site Agent** is a service identity of each hospital, not a person: it checks data readiness,
+trains locally, watches for drift and sends a heartbeat (operational status only) to the federation.
+Full rules: [GOVERNANCE.md](GOVERNANCE.md).
 
 ---
 

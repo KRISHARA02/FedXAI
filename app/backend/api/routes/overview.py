@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from backend.core import audit
 from backend.core.config import settings
 from backend.core.database import get_connection
+from backend.core.permissions import has
 from backend.core.sessions import current_user, session_activity
 from backend.services import clinical_service
 from backend.services.consortium_service import consortium
@@ -77,6 +78,13 @@ def _with_actions(sessions: list, events: list) -> list:
     return sessions
 
 
+def _scoped(entry, admin: bool):
+    """Other hospitals' local results are federation information: only the federation view keeps them."""
+    if entry is None or admin:
+        return entry
+    return {**entry, "metrics": {**entry["metrics"], "sites": {}}}
+
+
 @router.get("/overview")
 def overview(user: dict = Depends(current_user)):
     reg = clinical_service.registry()
@@ -85,14 +93,16 @@ def overview(user: dict = Depends(current_user)):
         assessments = conn.execute("SELECT COUNT(*) FROM assessments").fetchone()[0]
     runs = consortium.list_runs()
     latest = runs[0] if runs else None
-    admin = user["role"] == "ADMIN"
+    admin = has(user, "federation:view")
+    # Patient-level items (names, codes, per-patient activity) are for this hospital's clinicians only.
+    clinical = has(user, "patient:view_self") and user.get("hospital_id") == settings.NODE_SITE_ID
     sessions = _with_actions(session_activity(), audit.recent(1000)) if admin else []
     # Clinical work only; administrators see sign-ins and training in their own tables.
     activity = [e for e in audit.recent(500) if e["action"] in CLINICAL_ACTIONS][:8]
     return {
         "node": {"site_id": settings.NODE_SITE_ID, "name": SITE_BY_ID[settings.NODE_SITE_ID].name},
         "sites": len(consortium.members()),
-        "active_models": {task: reg.active(task) for task in ("progression", "staging")},
+        "active_models": {task: _scoped(reg.active(task), admin) for task in ("progression", "staging")},
         "pending_versions": [e["version_id"] for e in reg.list_versions() if e["status"] == "released" and not e["active"]],
         "latest_run": None if latest is None else {
             k: latest.get(k) for k in ("run_id", "status", "current_round", "started_at", "finished_at", "consortium", "model_version", "model_status")
@@ -103,8 +113,8 @@ def overview(user: dict = Depends(current_user)):
         "patients": patients,
         "assessments": assessments,
         "assessment_counts": clinical_service.assessment_counts(),
-        "recent_assessments": clinical_service.list_assessments(limit=5),
+        "recent_assessments": clinical_service.list_assessments(limit=5) if clinical else [],
         "feedback": clinical_service.feedback_summary(),
-        "recent_activity": activity,
+        "recent_activity": activity if clinical else [],
     } | ({"sessions": sessions, "hospitals": _hospitals(runs, sessions),
           "automatic_activity": [e for e in audit.recent(200) if e["actor"] in AUTOMATIC_ACTORS][:6]} if admin else {})

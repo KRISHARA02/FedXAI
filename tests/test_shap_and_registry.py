@@ -11,6 +11,7 @@ from ml.data.cohort import MODEL_FEATURES
 from ml.explainability.shapley import plain_language_summary, shapley_values
 from ml.federated.federation import FederationConfig, run_federation
 from ml.model_registry import IntegrityError, ModelRegistry, RegistryError, next_version
+from ml.signing import FederationKeys
 
 
 def test_shapley_matches_closed_form_for_linear_model():
@@ -94,7 +95,8 @@ def test_tampered_artefact_is_refused(registry_with_model, tmp_path):
             registry.load(version)
     finally:
         open(path, "wb").write(original)
-    other_key = ModelRegistry(registry.root, signing_key="someone-else")
+    # A node that trusts a different federation public key refuses the artefact.
+    other_key = ModelRegistry(registry.root, keys=FederationKeys(str(tmp_path / "other-federation")))
     with pytest.raises(IntegrityError, match="signature"):
         other_key.load(version)
 
