@@ -66,6 +66,7 @@ class ConsortiumService:
         self._lock = threading.Lock()
         self._live: Dict[str, dict] = {}
         self._stop_flags: Dict[str, bool] = {}
+        self._threads: Dict[str, threading.Thread] = {}
 
     @property
     def runs_dir(self) -> str:
@@ -86,6 +87,7 @@ class ConsortiumService:
         else:
             reg = {"created_at": _now(), "added": [], "removed": []}
             self._write_registry(reg)
+        reg.setdefault("state", {})
         for entry in reg["added"]:  # make added hospitals known to the cohort loader
             SITE_BY_ID.setdefault(entry["site_id"], _new_profile(entry))
         return reg
@@ -116,7 +118,7 @@ class ConsortiumService:
             reg["added"].append(entry)
             self._write_registry(reg)
             self._registry()
-        audit.record(user["username"], "hospital_added", entry["site_id"], name=name, location=location)
+        audit.record(user["username"], "hospital_added", entry["site_id"], role=user["role"], hospital_id=entry["site_id"], name=name, location=location)
         return entry
 
     def remove_hospital(self, site_id: str, user: dict) -> None:
@@ -131,7 +133,7 @@ class ConsortiumService:
                 raise ValueError("Federated training needs at least two hospitals")
             reg["removed"].append(site_id)
             self._write_registry(reg)
-        audit.record(user["username"], "hospital_removed", site_id)
+        audit.record(user["username"], "hospital_disabled", site_id, role=user["role"], hospital_id=site_id)
 
     def restore_hospital(self, site_id: str, user: dict) -> None:
         with self._lock:
@@ -140,7 +142,94 @@ class ConsortiumService:
                 raise LookupError(f"Hospital {site_id} was not removed")
             reg["removed"].remove(site_id)
             self._write_registry(reg)
-        audit.record(user["username"], "hospital_restored", site_id)
+        audit.record(user["username"], "hospital_restored", site_id, role=user["role"], hospital_id=site_id)
+
+    # --- hospital operational state (one record per hospital, kept with the membership) --------
+    # participation: ACTIVE (takes part in rounds) or PAUSED (left out until resumed);
+    # skip_next_round: left out of the next round only; automation_enabled: the Site Agent may act on its
+    # own (join scheduled rounds, roll back a model that fails to load); record_baseline: the record count
+    # at the hospital's last successful training, which the readiness check compares against.
+    # region_id is reserved for a future Federation -> Region -> Hospital level and is not used yet.
+    STATE_DEFAULTS = {"participation": "ACTIVE", "skip_next_round": None, "automation_enabled": True,
+                      "record_baseline": None, "last_training": None, "last_successful_training": None,
+                      "region_id": None, "updated_at": None, "updated_by": None}
+
+    def hospital_state(self, site_id: str) -> dict:
+        return {**self.STATE_DEFAULTS, **self._registry()["state"].get(site_id, {})}
+
+    def _update_state(self, site_id: str, user: Optional[dict] = None, **changes) -> dict:
+        with self._lock:
+            reg = self._registry()
+            state = {**self.STATE_DEFAULTS, **reg["state"].get(site_id, {}), **changes, "updated_at": _now()}
+            if user is not None:
+                state["updated_by"] = user["username"]
+            reg["state"][site_id] = state
+            self._write_registry(reg)
+        return state
+
+    def _member(self, site_id: str) -> SiteProfile:
+        site = next((s for s in self.members() if s.site_id == site_id), None)
+        if site is None:
+            raise LookupError(f"Hospital {site_id} is not an active member of the federation")
+        return site
+
+    def set_participation(self, site_id: str, action: str, reason: str, user: dict) -> dict:
+        """Hospital administrator: participate / skip the next round / pause / resume."""
+        self._member(site_id)
+        if action == "skip":
+            state = self._update_state(site_id, user, skip_next_round={"reason": reason, "at": _now(), "by": user["username"]})
+        elif action == "pause":
+            state = self._update_state(site_id, user, participation="PAUSED")
+        elif action in ("participate", "resume"):
+            state = self._update_state(site_id, user, participation="ACTIVE", skip_next_round=None)
+        else:
+            raise ValueError(f"Unknown participation action {action!r}")
+        audit.record(user["username"], f"training_participation_{action}", site_id, role=user["role"],
+                     hospital_id=site_id, reason=reason or None, participation=state["participation"])
+        return state
+
+    def set_automation(self, site_id: str, enabled: bool, reason: str, user: dict) -> dict:
+        self._member(site_id)
+        state = self._update_state(site_id, user, automation_enabled=enabled)
+        audit.record(user["username"], "automation_resumed" if enabled else "automation_paused", site_id,
+                     role=user["role"], hospital_id=site_id, reason=reason or None)
+        return state
+
+    def acknowledge_records(self, site_id: str, count: int, user: dict) -> dict:
+        """The administrator confirms an unexpected change in record count is genuine (new baseline)."""
+        self._member(site_id)
+        previous = self.hospital_state(site_id)["record_baseline"]
+        state = self._update_state(site_id, user, record_baseline=count)
+        audit.record(user["username"], "readiness_record_count_confirmed", site_id, role=user["role"],
+                     hospital_id=site_id, previous=previous, confirmed=count)
+        return state
+
+    def plan_participation(self, site_ids: List[str], trigger: str) -> Dict[str, dict]:
+        """Which requested hospitals take part in this round, and why the others do not.
+
+        Never assumes every hospital is available: a paused hospital, one skipping this round, one whose
+        automation is paused (scheduled rounds only) and one whose Site Agent blocks training on data
+        readiness are left out. Being left out is recorded, not treated as a failure.
+        """
+        from backend.services.site_agent_service import agents  # the agent service imports this module
+
+        plan = {}
+        for site_id in site_ids:
+            state = self.hospital_state(site_id)
+            if state["participation"] == "PAUSED":
+                plan[site_id] = {"status": "paused", "reason": "Hospital paused its participation"}
+            elif state["skip_next_round"]:
+                plan[site_id] = {"status": "skipped", "reason": state["skip_next_round"].get("reason") or "Hospital opted out of this training round"}
+            elif trigger == "scheduled" and not state["automation_enabled"]:
+                plan[site_id] = {"status": "automation_paused", "reason": "Site Agent automation is paused; scheduled rounds need it"}
+            else:
+                readiness = agents.check(site_id)["readiness"]
+                if readiness["status"] == "blocked":
+                    plan[site_id] = {"status": "blocked", "reason": "Training blocked due to data readiness validation: " +
+                                     ", ".join(readiness["issues"])}
+                else:
+                    plan[site_id] = {"status": "participating", "reason": None}
+        return plan
 
     # --- sites ----------------------------------------------------------------------------
     def sites(self) -> List[dict]:
@@ -176,7 +265,20 @@ class ConsortiumService:
     # --- runs -----------------------------------------------------------------------------
     def start(self, cfg: FederationConfig, user: dict, trigger: str = "manual", cycle: Optional[str] = None) -> dict:
         """`cycle` is the monthly cycle date a scheduled run trains for; the December cycle releases a new major version."""
+        from backend.services.federation_service import federation
+
         cfg.validate()
+        if any(r["status"] == "running" for r in self._live.values()):
+            raise ValueError("A training run is already in progress on this node")
+        policy = federation.policy()
+        # The policy is a ceiling: a run (or script) that asks for stricter limits keeps them.
+        cfg.gate_tolerance = min(cfg.gate_tolerance, policy["gate_tolerance"])
+        cfg.max_epsilon = min(cfg.max_epsilon, policy["max_epsilon"])
+        plan = self.plan_participation(cfg.site_ids, trigger)
+        cfg.site_ids = [s for s in cfg.site_ids if plan[s]["status"] == "participating"]
+        if len(cfg.site_ids) < 2:
+            raise ValueError("Federated training needs at least two participating hospitals; "
+                             f"available: {', '.join(cfg.site_ids) or 'none'}")
         with self._lock:
             if any(r["status"] == "running" for r in self._live.values()):
                 raise ValueError("A training run is already in progress on this node")
@@ -192,6 +294,7 @@ class ConsortiumService:
                 "started_by": user["username"],
                 "trigger": trigger,
                 "cycle": cycle,
+                "participation": plan,
                 "started_at": _now(),
                 "finished_at": None,
                 "current_round": 0,
@@ -200,10 +303,38 @@ class ConsortiumService:
             }
             self._live[run_id] = run
             self._stop_flags[run_id] = False
-        audit.record(user["username"], "training_started", run_id, task=cfg.task, algorithm=cfg.algorithm,
-                     sites=cfg.site_ids, dp=cfg.dp_enabled)
-        threading.Thread(target=self._execute, args=(run_id, cfg, user), daemon=True).start()
+        # Recorded only once the run is certain to happen: a refused start leaves no "skipped" trail.
+        for site_id, entry in plan.items():
+            if entry["status"] != "participating":
+                audit.record(user["username"], "training_blocked" if entry["status"] == "blocked" else "training_skipped",
+                             site_id, role=user.get("role", "system"), hospital_id=site_id, reason=entry["reason"],
+                             participation=entry["status"], run_id=run_id)
+        audit.record(user["username"], "training_started", run_id, role=user.get("role", "system"), task=cfg.task,
+                     algorithm=cfg.algorithm, sites=cfg.site_ids, dp=cfg.dp_enabled,
+                     left_out={s: e["status"] for s, e in plan.items() if e["status"] != "participating"})
+        thread = threading.Thread(target=self._execute, args=(run_id, cfg, user), daemon=True)
+        self._threads[run_id] = thread
+        thread.start()
         return run
+
+    def wait_idle(self, timeout: float = 300) -> None:
+        """Block until every run started in this process has finished, including its bookkeeping."""
+        deadline = time.time() + timeout
+        for thread in list(self._threads.values()):
+            thread.join(max(0.0, deadline - time.time()))
+
+    def _left_out_records(self, cfg: FederationConfig) -> tuple:
+        """Member hospitals that do not train in this round: their records (for the release gate's
+        inference-only check) and the ones that could not be read, with the reason."""
+        records, unreadable = {}, {}
+        for site in self.members():
+            if site.site_id in cfg.site_ids:
+                continue
+            try:
+                records[site.site_id] = load_site_records(site.site_id, settings.DATA_DIR)
+            except Exception as exc:
+                unreadable[site.site_id] = str(exc)[:200]
+        return records, unreadable
 
     def _execute(self, run_id: str, cfg: FederationConfig, user: dict) -> None:
         run = self._live[run_id]
@@ -213,57 +344,96 @@ class ConsortiumService:
                 run["rounds"].append(info)
                 run["current_round"] = info["round"]
 
+        # The run stays "running" until everything below is done and saved, so nothing reads a finished
+        # run whose model is not yet activated or whose record is not yet written.
+        final_status = "failed"
         try:
             records = {site_id: load_site_records(site_id, settings.DATA_DIR) for site_id in cfg.site_ids}
+            left_out, unreadable = self._left_out_records(cfg)
             outcome = run_federation(
                 cfg, records, registry=clinical_service.registry(), on_round=on_round,
                 should_stop=lambda: self._stop_flags.get(run_id, False),
                 major_release=is_major_cycle(run.get("cycle")),
+                evaluation_records=left_out, not_evaluated=unreadable,
             )
             report = outcome.report
             with self._lock:
-                run.update({k: v for k, v in report.items() if k != "rounds"})
-                run["status"] = report["status"]
+                run.update({k: v for k, v in report.items() if k not in ("rounds", "status")})
+            final_status = report["status"]
             action = "training_completed" if report["status"] == "completed" else "training_cancelled"
             audit.record("system", action, run_id, model_version=report.get("model_version"),
                          gate_passed=report.get("gate", {}).get("passed"))
+            if report["status"] == "completed":
+                try:
+                    self._after_training(run, cfg, records)
+                except Exception as exc:  # bookkeeping never fails a model that was trained and registered
+                    audit.record("system", "post_training_update_failed", run_id, error=str(exc))
             if run.get("trigger") == "scheduled" and report.get("model_status") == "released":
-                self._activate_latest(run)
+                from backend.services.federation_service import federation
+                if federation.policy()["auto_activate_scheduled"]:
+                    self._activate_latest(run)
+                else:
+                    with self._lock:
+                        run["auto_activated"] = False
+                        run["activation_refused"] = "Automatic activation of scheduled versions is turned off in the federation policy"
         except EgressViolation as exc:
             with self._lock:
-                run.update(status="failed", error=f"Blocked by the egress guard: {exc}")
+                run.update(error=f"Blocked by the egress guard: {exc}")
+            final_status = "failed"
             audit.record("system", "egress_blocked", run_id, reason=str(exc))
         except Exception as exc:  # the run is reported as failed; the node keeps serving
             with self._lock:
-                run.update(status="failed", error=str(exc))
+                run.update(error=str(exc))
+            final_status = "failed"
             audit.record("system", "training_failed", run_id, error=str(exc))
         finally:
             with self._lock:
+                run["status"] = final_status
                 run["finished_at"] = _now()
             self._save(run)
 
+    def _after_training(self, run: dict, cfg: FederationConfig, records: Dict[str, "object"]) -> None:
+        """Record the release-gate result, and let each participating hospital's Site Agent keep its new
+        baseline (record count and input profile, both kept at the hospital) for readiness and drift."""
+        from backend.services.site_agent_service import agents
+
+        gate = run.get("gate") or {}
+        audit.record("system", "release_gate_passed" if gate.get("passed") else "release_gate_failed",
+                     run.get("model_version"), run_id=run["run_id"],
+                     failed=[c["check"] for c in gate.get("checks", []) if not c["passed"]])
+        for site_id in cfg.site_ids:
+            self._update_state(site_id, last_training=run["started_at"], last_successful_training=_now(),
+                               record_baseline=int(len(records[site_id])))
+            agents.save_baseline(site_id, records[site_id])
+        # "Skip the next round" is used up only by a round that actually ran without the hospital.
+        for site_id, entry in run.get("participation", {}).items():
+            if entry["status"] == "skipped":
+                self._update_state(site_id, skip_next_round=None)
+        agents.refresh()
+
     def _activate_latest(self, run: dict) -> None:
-        """A scheduled run that passed the release gate becomes the active version. If the new version
-        then fails its health check, it is withdrawn and the previous version is restored."""
-        reg = clinical_service.registry()
-        version_id = run["model_version"]
-        previous = reg.active(run["config"]["task"])
+        """A scheduled run that passed the release gate is put forward for activation, through the same
+        validated path as an administrator's request (release gate, privacy, revocation, signature and a
+        health check before it goes live). A refused version stays released and the current one stays active."""
+        from backend.services import lifecycle_service
+
+        if not self.hospital_state(settings.NODE_SITE_ID)["automation_enabled"]:
+            reason = f"Automation is paused at {settings.NODE_SITE_ID}; the version stays released until an administrator activates it"
+            audit.record("scheduler", "model_activation_rejected", run["model_version"], role="system",
+                         hospital_id=settings.NODE_SITE_ID, result="rejected", reason=reason)
+            with self._lock:
+                run["auto_activated"] = False
+                run["activation_refused"] = reason
+            return
         try:
-            entry = reg.activate(version_id, "scheduler")
-        except RegistryError as exc:
-            audit.record("system", "training_failed", run["run_id"], error=f"activation failed: {exc}")
+            lifecycle_service.activate(run["model_version"], {"username": "scheduler", "role": "system"})
+        except lifecycle_service.LifecycleError as exc:
+            with self._lock:
+                run["auto_activated"] = False
+                run["activation_refused"] = str(exc)
             return
         with self._lock:
             run["auto_activated"] = True
-        audit.record("scheduler", "model_activated", version_id,
-                     previous=previous["version_id"] if previous else None, sha256=entry["sha256"])
-        try:
-            reg.health_check(version_id)
-        except RegistryError as exc:
-            restored = clinical_service.rollback_model(run["config"]["task"], "scheduler", f"Health check after activation failed: {exc}")
-            with self._lock:
-                run["auto_rolled_back"] = True
-                run["active_version"] = restored["version_id"] if restored else None
 
     # --- monthly schedule -----------------------------------------------------------------
     def schedule(self) -> List[dict]:

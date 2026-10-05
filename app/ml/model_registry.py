@@ -6,16 +6,19 @@ decision threshold and the SHAP reference input. It holds no patient record - th
 consortium average: standardised values of 0 and, for each missing-value flag, the share of
 records missing that feature.
 
-Integrity: the registry index stores each file's SHA-256 and an HMAC-SHA256 of
-that hash with the consortium signing key (FEDXAI_SIGNING_KEY). Loading a file
-whose hash or signature does not match fails. This is a shared-key signature,
-not a public-key one.
+Integrity: the registry index stores each file's SHA-256 and an Ed25519 signature of that hash
+made with the federation's private key (app/ml/signing.py); hospitals verify it with the public
+key. Versions registered before public-key signing carry an HMAC-SHA256 with the shared key
+(FEDXAI_SIGNING_KEY) and are still verified that way. Loading a file whose hash or signature
+does not match fails.
 
-Lifecycle per task: candidate -> released (passed the release gate) or
-rejected; a released version becomes active when a site administrator or the
-monthly scheduler activates it. If the active version fails, `rollback` withdraws
-it and reactivates the version it replaced; any earlier released version can
-also be activated directly.
+Lifecycle per task: candidate -> released (passed the release gate) or rejected; a released
+version becomes active when the federation activates it (super administrator's request, or the
+monthly scheduler). If the active version fails, `rollback` withdraws it and reactivates the
+version it replaced; any earlier released version can also be activated directly.
+Revocation is different: a revoked version is no longer trusted anywhere and can never be
+activated, restored or loaded again. Revocations are signed by the federation and kept in
+revocations.json, which every hospital can verify with the public key.
 """
 
 import hashlib
@@ -32,6 +35,7 @@ import torch
 from ml.data.preprocessing import FeaturePreprocessor
 from ml.evaluation import calibration as calib
 from ml.models.tabular_mlp import TabularMLP
+from ml.signing import FederationKeys, SigningError
 
 TASKS = {
     "progression": {"classes": ["sMCI", "pMCI"], "title": "Risk of progressing from mild cognitive impairment to dementia within 24 months"},
@@ -61,6 +65,16 @@ class IntegrityError(RegistryError):
     """The artefact file does not match its recorded hash or signature."""
 
 
+class RevokedError(RegistryError):
+    """The version was revoked by the federation and must not be used."""
+
+
+class KeyUnavailableError(IntegrityError):
+    """The artefact cannot be checked on this node: the federation public key is missing, or is not the
+    key the version was signed with. A configuration problem, not a faulty model, so it must not trigger
+    an automatic rollback."""
+
+
 class LoadedModel:
     """An artefact loaded for inference on a node."""
 
@@ -87,8 +101,12 @@ class LoadedModel:
 
 
 class ModelRegistry:
-    def __init__(self, root: str = os.path.join("data", "registry"), signing_key: Optional[str] = None) -> None:
+    def __init__(self, root: str = os.path.join("data", "registry"), signing_key: Optional[str] = None,
+                 keys: Optional[FederationKeys] = None) -> None:
         self.root = root
+        # A new development key pair is made only while nothing in this registry is signed with one.
+        self.keys = keys or FederationKeys(os.path.join(os.path.dirname(os.path.abspath(root)), "federation", "keys"),
+                                           create=not self._holds_public_key_signatures())
         key = signing_key or os.getenv("FEDXAI_SIGNING_KEY")
         if not key and os.getenv("ENVIRONMENT", "development") != "development":
             raise RegistryError("FEDXAI_SIGNING_KEY must be set outside development (security register SEC-06)")
@@ -100,6 +118,11 @@ class ModelRegistry:
     @property
     def _index_path(self) -> str:
         return os.path.join(self.root, "index.json")
+
+    def _holds_public_key_signatures(self) -> bool:
+        if os.path.exists(os.path.join(self.root, "revocations.json")):
+            return True
+        return any(e.get("signature_ed25519") for e in self._read_index())
 
     def _read_index(self) -> List[dict]:
         if not os.path.exists(self._index_path):
@@ -125,6 +148,72 @@ class ModelRegistry:
 
     def active(self, task: str) -> Optional[dict]:
         return next((e for e in self._read_index() if e["task"] == task and e["active"]), None)
+
+    # --- revocation ---------------------------------------------------------------------------
+    @property
+    def _revocations_path(self) -> str:
+        return os.path.join(self.root, "revocations.json")
+
+    @staticmethod
+    def _revocation_bytes(record: dict) -> bytes:
+        fields = {k: record[k] for k in ("version_id", "sha256", "revoked_at", "reason", "issued_by")}
+        return json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+
+    def revocations(self) -> List[dict]:
+        """The signed revocation list; each record says whether its signature verifies."""
+        if not os.path.exists(self._revocations_path):
+            return []
+        with open(self._revocations_path, encoding="utf-8") as f:
+            records = json.load(f)
+        return [{**r, "signature_valid": self._verify_revocation(r)} for r in records]
+
+    def _verify_revocation(self, record: dict) -> bool:
+        try:
+            return self.keys.verify(self._revocation_bytes(record), record.get("signature"))
+        except SigningError:  # no public key here; is_revoked still honours the registry's own record
+            return False
+
+    def revoked_ids(self, entries: Optional[List[dict]] = None) -> set:
+        """Versions that must never be used: a revocation signed by the federation, or one the registry
+        itself recorded (kept even if the key that signed it is later lost or replaced). An entry added
+        to revocations.json without a valid signature is ignored."""
+        signed = {r["version_id"] for r in self.revocations() if r["signature_valid"]}
+        recorded = {e["version_id"] for e in (entries if entries is not None else self._read_index()) if e.get("revoked")}
+        return signed | recorded
+
+    def is_revoked(self, version_id: str) -> bool:
+        return version_id in self.revoked_ids()
+
+    def revoke(self, version_id: str, user: str, reason: str) -> dict:
+        """Revoke a version everywhere. The caller restores another version first if this one is active."""
+        with self._lock:
+            entries = self._read_index()
+            target = next((e for e in entries if e["version_id"] == version_id), None)
+            if target is None:
+                raise RegistryError(f"Unknown model version '{version_id}'")
+            if self.is_revoked(version_id):
+                raise RegistryError(f"{version_id} is already revoked")
+            record = {"version_id": version_id, "sha256": target["sha256"], "revoked_at": _now(),
+                      "reason": reason, "issued_by": user, "key_id": self.keys.key_id}
+            record["signature"] = self.keys.sign(self._revocation_bytes(record))
+            records = [{k: v for k, v in r.items() if k != "signature_valid"} for r in self.revocations()] + [record]
+            tmp = self._revocations_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(records, f, indent=2)
+            os.replace(tmp, self._revocations_path)
+            target.update(active=False, revoked=True, revoked_at=record["revoked_at"], revoked_by=user, revoked_reason=reason)
+            self._write_index(entries)
+            return target
+
+    def signature_status(self, entry: dict) -> str:
+        """verified (public key), verified_shared_key (older HMAC), invalid, or missing_file. Never raises."""
+        try:
+            self.verify(entry)
+        except KeyUnavailableError:
+            return "key_unavailable"
+        except IntegrityError as exc:
+            return "missing_file" if "missing" in str(exc) else "invalid"
+        return "verified" if entry.get("signature_ed25519") else "verified_shared_key"
 
     # --- writing -----------------------------------------------------------------------
     def _sign(self, digest: str) -> str:
@@ -179,7 +268,8 @@ class ModelRegistry:
                 "minor": minor,
                 "file": os.path.basename(path),
                 "sha256": digest,
-                "signature": self._sign(digest),
+                "signature_ed25519": self.keys.sign(digest.encode()),
+                "key_id": self.keys.key_id,
                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "status": "released" if gate.get("passed") else "rejected",
                 "gate": gate,
@@ -202,6 +292,8 @@ class ModelRegistry:
                 raise RegistryError(f"Unknown model version '{version_id}'")
             if target["status"] != "released":
                 raise RegistryError(f"{version_id} did not pass the release gate and cannot be activated")
+            if self.is_revoked(version_id):
+                raise RevokedError(f"{version_id} was revoked and is unavailable for activation")
             self.verify(target)
             current = next((e for e in entries if e["task"] == target["task"] and e["active"]), None)
             if current is not None and current is not target:
@@ -220,6 +312,8 @@ class ModelRegistry:
         self._health_check(self.get(version_id))
 
     def _health_check(self, entry: dict) -> None:
+        if self.is_revoked(entry["version_id"]):
+            raise RevokedError(f"{entry['version_id']} was revoked by the federation")
         model = LoadedModel(entry, json.loads(self.verify(entry)))
         probs = model.predict(model.reference[None, :])
         if probs.shape != (1, len(model.class_names)) or not np.all(np.isfinite(probs)) or abs(float(probs.sum()) - 1) > 1e-3:
@@ -237,8 +331,10 @@ class ModelRegistry:
             current = next((e for e in entries if e["task"] == task and e["active"]), None)
             if current is None:
                 raise RegistryError(f"No active {task} model to roll back")
+            revoked = self.revoked_ids(entries)
             earlier = sorted((e for e in entries if e["task"] == task and e["status"] == "released"
-                              and not e.get("withdrawn") and e["version"] < current["version"]),
+                              and not e.get("withdrawn") and e["version_id"] not in revoked
+                              and e["version"] < current["version"]),
                              key=lambda e: e["version"], reverse=True)
             earlier.sort(key=lambda e: e["version_id"] != current.get("replaced"))  # the replaced version first
             target = None
@@ -266,12 +362,24 @@ class ModelRegistry:
         digest = hashlib.sha256(payload).hexdigest()
         if digest != entry["sha256"]:
             raise IntegrityError(f"{entry['version_id']}: file hash does not match the registry")
-        if not hmac.compare_digest(self._sign(digest), entry["signature"]):
+        if entry.get("signature_ed25519"):
+            try:
+                key_id = self.keys.key_id
+            except SigningError as exc:
+                raise KeyUnavailableError(f"{entry['version_id']}: cannot be verified on this node: {exc}")
+            if entry.get("key_id") and entry["key_id"] != key_id:
+                raise KeyUnavailableError(f"{entry['version_id']}: signed with federation key {entry['key_id']}, "
+                                          f"but this node has key {key_id}; restore the federation key files")
+            if not self.keys.verify(digest.encode(), entry["signature_ed25519"]):
+                raise IntegrityError(f"{entry['version_id']}: federation signature check failed")
+        elif not entry.get("signature") or not hmac.compare_digest(self._sign(digest), entry["signature"]):
             raise IntegrityError(f"{entry['version_id']}: signature check failed")
         return payload
 
     def load(self, version_id: str) -> LoadedModel:
         entry = self.get(version_id)
+        if self.is_revoked(version_id):
+            raise RevokedError(f"{version_id} was revoked by the federation")
         return LoadedModel(entry, json.loads(self.verify(entry)))
 
     def load_active(self, task: str) -> Optional[LoadedModel]:

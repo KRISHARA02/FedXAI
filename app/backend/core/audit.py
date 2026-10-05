@@ -7,12 +7,15 @@ from that point on, which verify_chain() reports.
 
 import hashlib
 import json
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from backend.core.database import get_connection
 
 GENESIS = "0" * 64
+# Set per HTTP request by backend.main, so the entries one request causes can be found together.
+request_id: ContextVar[Optional[str]] = ContextVar("audit_request_id", default=None)
 
 
 def _entry_hash(prev_hash: str, ts: str, actor: str, action: str, target: Optional[str], detail_json: str) -> str:
@@ -21,6 +24,9 @@ def _entry_hash(prev_hash: str, ts: str, actor: str, action: str, target: Option
 
 
 def record(actor: str, action: str, target: Optional[str] = None, **detail) -> None:
+    """Append an entry. Callers add role, hospital_id, result and reason to `detail` where they apply."""
+    if request_id.get() and "request_id" not in detail:
+        detail["request_id"] = request_id.get()
     ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
     detail_json = json.dumps(detail, sort_keys=True, default=str)
     with get_connection() as conn:

@@ -43,6 +43,12 @@ class Settings(BaseModel):
     # Hospital client tokens for the gRPC federation transport. Only from the environment, never in
     # the code (security register SEC-04): CLIENT_TOKENS_JSON={"client_1": "<long random token>"}.
     CLIENT_TOKENS: Dict[str, str] = _parse_dict_env("CLIENT_TOKENS_JSON", {})
+    # Site Agent service identities: one token per hospital, from the environment only, e.g.
+    # FEDXAI_AGENT_TOKENS_JSON={"hospital_b": "<long random token>"}. An agent can report only for its
+    # own hospital. Agents simulated in this process report directly and need no token.
+    AGENT_TOKENS: Dict[str, str] = _parse_dict_env("FEDXAI_AGENT_TOKENS_JSON", {})
+    # How often the in-process Site Agents check their hospital and send a heartbeat (0 = never).
+    AGENT_INTERVAL_S: int = int(os.getenv("FEDXAI_AGENT_INTERVAL_S", "300"))
 
     # CORS Settings
     CORS_ORIGINS: List[str] = _parse_list_env(

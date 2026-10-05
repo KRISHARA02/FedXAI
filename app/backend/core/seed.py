@@ -24,9 +24,13 @@ def _demo_name(patient_code: str, sex: int) -> str:
     names = DEMO_NAMES[int(sex)]
     return names[int(patient_code.split("-")[-1]) % len(names)]
 
+# (username, full name, role, hospital). "admin" governs the federation; each hospital administrator
+# runs one hospital's node. "node" means this node's own hospital (settings.NODE_SITE_ID).
 DEMO_USERS = [
-    ("dr.rao", "Dr. A. Rao", "CLINICIAN"),
-    ("admin", "Site Administrator", "ADMIN"),
+    ("dr.rao", "Dr. A. Rao", "CLINICIAN", "node"),
+    ("admin", "Federation Administrator", "SUPER_ADMIN", None),
+    ("admin.a", "Hospital A Administrator", "HOSPITAL_ADMIN", "hospital_a"),
+    ("admin.b", "Hospital B Administrator", "HOSPITAL_ADMIN", "hospital_b"),
 ]
 
 
@@ -40,12 +44,14 @@ def seed_demo_data() -> None:
     if settings.ENVIRONMENT != "development":
         return  # no demo accounts with a known password, no synthetic patients (SEC-07)
     with get_connection() as conn:
-        has_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
+        existing = {r["username"] for r in conn.execute("SELECT username FROM users")}
         has_patients = conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0] > 0
-    if not has_users:
-        for username, full_name, role in DEMO_USERS:
-            create_user(username, full_name, role, settings.DEMO_PASSWORD)
-        audit.record("system", "demo_accounts_created", None, usernames=[u[0] for u in DEMO_USERS])
+    missing = [u for u in DEMO_USERS if u[0] not in existing]  # older nodes get the newer demo accounts too
+    for username, full_name, role, hospital in missing:
+        create_user(username, full_name, role, settings.DEMO_PASSWORD,
+                    settings.NODE_SITE_ID if hospital == "node" else hospital)
+    if missing:
+        audit.record("system", "demo_accounts_created", None, usernames=[u[0] for u in missing])
     if has_patients:
         _name_demo_patients()
         return

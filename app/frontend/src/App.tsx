@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, Boxes, Brain, ClipboardCheck, Cpu, FileText, Home, Network, Server, Users } from 'lucide-react';
 import { api, session } from './services/api';
-import { User } from './types';
+import { Role, User } from './types';
 import { Login } from './pages/Login';
 import { OverviewPage } from './pages/Overview';
 import { ClinicianOverview } from './pages/ClinicianOverview';
@@ -25,6 +25,22 @@ const ADMIN_NAV: Array<{ id: Page; label: string; icon: React.ReactNode }> = [
   { id: 'models', label: 'Model versions', icon: <Boxes size={15} /> },
   { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
 ];
+
+// A hospital administrator operates one hospital: its Site Agent and participation, its model deployment
+// and its reports. Training, activation and the other hospitals stay with the super administrator.
+const HOSPITAL_ADMIN_NAV: typeof ADMIN_NAV = [
+  { id: 'sites', label: 'Hospital operations', icon: <Server size={15} /> },
+  { id: 'models', label: 'Model versions', icon: <Boxes size={15} /> },
+  { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
+];
+
+const hospitalLabel = (id: string) => `Hospital ${id.split('_').pop()?.toUpperCase()}`;
+
+const ROLE_LABELS: Record<Role, string> = {
+  SUPER_ADMIN: 'Super administrator',
+  HOSPITAL_ADMIN: 'Hospital administrator',
+  CLINICIAN: 'Clinician',
+};
 
 // Clinicians see the clinical workflow only; sites, training, model versions and the audit log stay with administrators.
 const CLINICIAN_NAV: typeof ADMIN_NAV = [
@@ -53,18 +69,26 @@ export const App: React.FC = () => {
   };
 
   if (!user) {
-    return <Login onSignedIn={(u) => { setUser(u); navigate('overview'); }} />;
+    return <Login onSignedIn={(u) => { setUser(u); navigate(u.role === 'HOSPITAL_ADMIN' ? 'sites' : 'overview'); }} />;
   }
 
-  const isAdmin = user.role === 'ADMIN';
+  // The backend enforces every permission; the menus only offer what the role can use.
+  const isAdmin = user.role === 'SUPER_ADMIN';
+  const isHospitalAdmin = user.role === 'HOSPITAL_ADMIN';
   const openPatient = (id: number) => { setPage('patients'); setPatientId(id); };
   let content: React.ReactNode;
-  if (page === 'patients' && patientId !== null && !isAdmin) {
+  if (isHospitalAdmin) {
+    content = page === 'models' ? <ModelVersionsPage isAdmin={false} user={user} />
+      : page === 'reports' ? <ReportsPage user={user} />
+      : <SitesPage isAdmin={false} user={user} />;
+  } else if (page === 'patients' && patientId !== null && !isAdmin) {
     content = <PatientWorkspace patientId={patientId} onBack={() => setPatientId(null)} />;
   } else if (page === 'patients' && !isAdmin) {
     content = <PatientsPage onOpen={setPatientId} />;
-  } else if ((page === 'assessments' || page === 'reports') && !isAdmin) {
+  } else if (page === 'assessments' && !isAdmin) {
     content = <AssessmentsPage key={page} mode={page} onOpenPatient={openPatient} />;
+  } else if (page === 'reports' && !isAdmin) {
+    content = <ReportsPage user={user} onOpenPatient={openPatient} />;
   } else if (page === 'overview' && !isAdmin) {
     content = <ClinicianOverview user={user} onNavigate={navigate} onOpenPatient={openPatient} />;
   } else if (page === 'training' && isAdmin) {
@@ -72,11 +96,11 @@ export const App: React.FC = () => {
   } else if (page === 'general' && isAdmin) {
     content = <GeneralModelPage onNavigate={navigate} />;
   } else if (page === 'sites' && isAdmin) {
-    content = <SitesPage isAdmin={isAdmin} />;
+    content = <SitesPage isAdmin={isAdmin} user={user} />;
   } else if (page === 'models' && isAdmin) {
-    content = <ModelVersionsPage isAdmin={isAdmin} />;
-  } else if (page === 'reports') {
-    content = <ReportsPage isAdmin={isAdmin} />;
+    content = <ModelVersionsPage isAdmin={isAdmin} user={user} />;
+  } else if (page === 'reports' && isAdmin) {
+    content = <ReportsPage user={user} />;
   } else if (isAdmin) {
     content = <OverviewPage user={user} onNavigate={navigate} />;
   } else {
@@ -93,7 +117,7 @@ export const App: React.FC = () => {
             <small>Federated learning for<br />Alzheimer's risk prediction</small>
           </div>
           <nav className="nav">
-            {(isAdmin ? ADMIN_NAV : CLINICIAN_NAV).map((item) => (
+            {(isAdmin ? ADMIN_NAV : isHospitalAdmin ? HOSPITAL_ADMIN_NAV : CLINICIAN_NAV).map((item) => (
               <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => navigate(item.id)}>
                 {item.icon} {item.label}
               </button>
@@ -101,7 +125,7 @@ export const App: React.FC = () => {
           </nav>
           <div className="user-box">
             <span className="user-name">
-              {user.full_name}<small>{isAdmin ? 'Site administrator' : 'Clinician'}</small>
+              {user.full_name}<small>{ROLE_LABELS[user.role] ?? user.role}{user.hospital_id ? ` · ${hospitalLabel(user.hospital_id)}` : ''}</small>
             </span>
             <Avatar name={user.full_name} />
             <button className="btn btn-small" onClick={signOut}>Sign out</button>

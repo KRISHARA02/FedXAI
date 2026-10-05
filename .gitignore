@@ -73,6 +73,13 @@ data/adni_mri/
 # Patients' MRI scans stay on the node
 data/scans/
 
+# Federation control plane: signing keys (the private key must never leave the federation node),
+# policy, heartbeats; Site Agents' local checks and baselines; hospital membership and state
+data/federation/
+data/agents/
+data/hospitals.json
+*.pem
+
 # Runtime data added later (models from before a registry reset, team-cycle uploads, local settings)
 data/archive/
 data/remote_cycles/

@@ -421,11 +421,21 @@ def run_federation(
     should_stop: Optional[Callable[[], bool]] = None,
     compare_local_only: bool = True,
     major_release: bool = False,
+    evaluation_records: Optional[Dict[str, pd.DataFrame]] = None,
+    not_evaluated: Optional[Dict[str, str]] = None,
 ) -> "FederationOutcome":
     """Run one federated training and, if a registry is given, register the result
-    (as the next major version when `major_release`, otherwise the next minor one)."""
+    (as the next major version when `major_release`, otherwise the next minor one).
+
+    `evaluation_records` are member hospitals that sat this round out (paused, skipping or blocked).
+    They do not train, but the release gate still scores the new and the active version on their
+    held-out patients (inference only), so a version cannot pass while getting worse at a hospital
+    that did not take part. `not_evaluated` names members whose records could not be read, with the
+    reason; the gate fails for them, because it cannot show the version is no worse there."""
     cfg.validate()
     nodes = [SiteNode(site_id, site_records[site_id], cfg.task, seed=cfg.seed) for site_id in cfg.site_ids]
+    left_out = [SiteNode(site_id, records, cfg.task, seed=cfg.seed)
+                for site_id, records in (evaluation_records or {}).items() if site_id not in cfg.site_ids]
     preprocessor = fit_preprocessor(nodes)
     for node in nodes:
         node.prepare(preprocessor)
@@ -463,7 +473,8 @@ def run_federation(
             solo = progression_metrics(y, probs[:, 1]) if cfg.task == "progression" else staging_metrics(y, probs)
             sites[node.site_id][f"local_only_{metric}"] = solo.get(metric)
 
-    gate = release_gate(cfg, nodes, sites, registry, worst_epsilon)
+    gate = release_gate(cfg, nodes, sites, registry, worst_epsilon, left_out=left_out, model=model,
+                        preprocessor=preprocessor, calibration=calibration, not_evaluated=not_evaluated)
     result = {
         "status": "completed",
         "config": asdict(cfg),
@@ -494,26 +505,46 @@ def run_federation(
     return FederationOutcome(report=result, model=model, nodes=nodes)
 
 
-def release_gate(cfg: FederationConfig, nodes: List[SiteNode], sites: dict, registry, worst_epsilon: float) -> dict:
-    """FR-25: release only if no site gets worse than the active version and epsilon <= limit."""
+def release_gate(cfg: FederationConfig, nodes: List[SiteNode], sites: dict, registry, worst_epsilon: float,
+                 left_out: Optional[List[SiteNode]] = None, model: Optional[TabularMLP] = None,
+                 preprocessor: Optional[FeaturePreprocessor] = None, calibration: Optional[dict] = None,
+                 not_evaluated: Optional[Dict[str, str]] = None) -> dict:
+    """FR-25: release only if no member hospital gets worse than the active version and epsilon <= limit.
+
+    Hospitals that trained are compared on their test patients; member hospitals that sat the round out
+    (`left_out`) are compared the same way, scoring the new model on their test patients (inference only).
+    """
     metric = HEADLINE_METRIC[cfg.task]
     checks = []
+    left_out = left_out or []
     active = registry.load_active(cfg.task) if registry is not None else None
+
+    def compare(site_id: str, new, old, suffix: str = "") -> None:
+        ok = old is None or (new is not None and new >= old - cfg.gate_tolerance)
+        checks.append({
+            "check": f"{site_id} {metric} vs {active.version_id}{suffix}",
+            "passed": bool(ok),
+            "detail": f"{new:.3f} vs {old:.3f} (tolerance {cfg.gate_tolerance})" if new is not None and old is not None else "not measurable",
+        })
+
     if active is None:
         checks.append({"check": "no site worse than active version", "passed": True, "detail": "no active version to compare against"})
     else:
         for node in nodes:
             old = node.evaluate(active.model, 0, preprocessor=active.preprocessor)["metrics"].get(metric)
-            new = sites[node.site_id].get(metric)
-            ok = old is None or (new is not None and new >= old - cfg.gate_tolerance)
-            checks.append({
-                "check": f"{node.site_id} {metric} vs {active.version_id}",
-                "passed": bool(ok),
-                "detail": f"{new:.3f} vs {old:.3f} (tolerance {cfg.gate_tolerance})" if new is not None and old is not None else "not measurable",
-            })
+            compare(node.site_id, sites[node.site_id].get(metric), old)
+        for node in left_out:
+            old = node.evaluate(active.model, 0, preprocessor=active.preprocessor)["metrics"].get(metric)
+            new = node.evaluate(model, cfg.rounds, preprocessor=preprocessor, calibration=calibration)["metrics"].get(metric)
+            compare(node.site_id, new, old, " (did not train)")
+        for site_id, reason in (not_evaluated or {}).items():
+            checks.append({"check": f"{site_id} {metric} vs {active.version_id} (did not train)", "passed": False,
+                           "detail": f"could not be evaluated: {reason}"})
     checks.append({
         "check": f"privacy budget epsilon <= {cfg.max_epsilon}",
         "passed": bool(worst_epsilon <= cfg.max_epsilon),
         "detail": "DP-SGD disabled (epsilon unbounded)" if not cfg.dp_enabled else f"largest site epsilon {worst_epsilon:.2f} at delta {cfg.delta}",
     })
-    return {"passed": all(c["passed"] for c in checks), "checks": checks, "compared_with": active.version_id if active else None}
+    return {"passed": all(c["passed"] for c in checks), "checks": checks, "compared_with": active.version_id if active else None,
+            "evaluated_sites": [n.site_id for n in nodes] + [n.site_id for n in left_out],
+            "not_evaluated": sorted(not_evaluated or {})}

@@ -1,8 +1,8 @@
 """Login sessions for the clinical node.
 
 Local accounts with PBKDF2-hashed passwords and random session tokens (stored
-only as a SHA-256 hash). Two roles: CLINICIAN (patients and assessments) and
-ADMIN (site administrator: federated training, model activation, audit).
+only as a SHA-256 hash). Roles and what each may do are in backend.core.permissions: SUPER_ADMIN
+(federation governance, no hospital), HOSPITAL_ADMIN and CLINICIAN (both tied to one hospital).
 The PRD's Keycloak/OIDC with multi-factor login is not implemented.
 """
 
@@ -45,12 +45,21 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_user(username: str, full_name: str, role: str, password: str) -> None:
+def create_user(username: str, full_name: str, role: str, password: str, hospital_id: Optional[str] = None) -> None:
+    """SUPER_ADMIN has no hospital; every other human role belongs to exactly one."""
+    if (role == "SUPER_ADMIN") != (hospital_id is None):
+        raise ValueError("A super administrator has no hospital; hospital administrators and clinicians need one")
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO users (username, full_name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-            (username, full_name, role, hash_password(password), datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            "INSERT INTO users (username, full_name, role, password_hash, created_at, hospital_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (username, full_name, role, hash_password(password), datetime.now(timezone.utc).isoformat(timespec="seconds"), hospital_id),
         )
+
+
+def _public(row) -> dict:
+    from backend.core.permissions import permissions_of  # permissions imports this module
+    return {"id": row["id"], "username": row["username"], "full_name": row["full_name"], "role": row["role"],
+            "hospital_id": row["hospital_id"], "permissions": sorted(permissions_of(row["role"]))}
 
 
 def authenticate(username: str, password: str) -> Optional[dict]:
@@ -58,7 +67,7 @@ def authenticate(username: str, password: str) -> Optional[dict]:
         row = conn.execute("SELECT * FROM users WHERE username = ? AND active = 1", (username,)).fetchone()
     if row is None or not verify_password(password, row["password_hash"]):
         return None
-    return {"id": row["id"], "username": row["username"], "full_name": row["full_name"], "role": row["role"]}
+    return _public(row)
 
 
 def _now() -> datetime:
@@ -88,7 +97,7 @@ def session_activity(limit: int = 25) -> list:
     now = _now()
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT u.username, u.full_name, u.role, s.created_at, s.last_seen_at, s.ended_at, s.expires_at "
+            "SELECT u.username, u.full_name, u.role, u.hospital_id, s.created_at, s.last_seen_at, s.ended_at, s.expires_at "
             "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.created_at IS NOT NULL "
             "ORDER BY s.created_at DESC LIMIT ?", (limit,),
         ).fetchall()
@@ -105,7 +114,7 @@ def session_activity(limit: int = 25) -> list:
             state = "online" if (now - last_seen).total_seconds() <= ONLINE_WITHIN_S else "idle"
             end = now if state == "online" else last_seen
         result.append({
-            "username": r["username"], "full_name": r["full_name"], "role": r["role"],
+            "username": r["username"], "full_name": r["full_name"], "role": r["role"], "hospital_id": r["hospital_id"],
             "signed_in_at": r["created_at"], "last_active_at": last_seen.isoformat(timespec="seconds"),
             "signed_out_at": r["ended_at"], "state": state,
             "duration_s": max(0, int((end - started).total_seconds())),
@@ -121,7 +130,7 @@ def current_user(request: Request, credentials: Optional[HTTPAuthorizationCreden
         raise unauthorised
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT u.id, u.username, u.full_name, u.role, s.expires_at FROM sessions s "
+            "SELECT u.id, u.username, u.full_name, u.role, u.hospital_id, s.expires_at FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.ended_at IS NULL AND u.active = 1",
             (_token_hash(token),),
         ).fetchone()
@@ -130,11 +139,12 @@ def current_user(request: Request, credentials: Optional[HTTPAuthorizationCreden
         now = _now()
         conn.execute("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)",
                      (now.isoformat(), _token_hash(token), (now - timedelta(seconds=TOUCH_EVERY_S)).isoformat()))
-    return {"id": row["id"], "username": row["username"], "full_name": row["full_name"], "role": row["role"],
-            "token": token}
+    return {**_public(row), "token": token}
 
 
 def require_admin(user: dict = Depends(current_user)) -> dict:
-    if user["role"] != "ADMIN":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a site administrator can do this.")
+    """Federation-wide administration (training, hospitals, remote cycles): the super administrator.
+    Kept for the routes that predate backend.core.permissions; new routes use permissions.require."""
+    if user["role"] != "SUPER_ADMIN":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the super administrator can do this.")
     return user

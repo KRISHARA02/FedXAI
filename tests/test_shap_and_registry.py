@@ -11,6 +11,7 @@ from ml.data.cohort import MODEL_FEATURES
 from ml.explainability.shapley import plain_language_summary, shapley_values
 from ml.federated.federation import FederationConfig, run_federation
 from ml.model_registry import IntegrityError, ModelRegistry, RegistryError, next_version
+from ml.signing import FederationKeys
 
 
 def test_shapley_matches_closed_form_for_linear_model():
@@ -94,9 +95,15 @@ def test_tampered_artefact_is_refused(registry_with_model, tmp_path):
             registry.load(version)
     finally:
         open(path, "wb").write(original)
-    other_key = ModelRegistry(registry.root, signing_key="someone-else")
-    with pytest.raises(IntegrityError, match="signature"):
+    # A node that trusts a different federation public key refuses the artefact.
+    other_key = ModelRegistry(registry.root, keys=FederationKeys(str(tmp_path / "other-federation")))
+    with pytest.raises(IntegrityError, match="federation key"):
         other_key.load(version)
+    # A signature made with another key but labelled with the federation's key id fails the check itself.
+    forger = FederationKeys(str(tmp_path / "forger"))
+    forged = {**entry, "signature_ed25519": forger.sign(entry["sha256"].encode())}
+    with pytest.raises(IntegrityError, match="signature check failed"):
+        registry.verify(forged)
 
 
 def test_artefact_holds_no_patient_data(registry_with_model, site_records):

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Box, Download, FileText } from 'lucide-react';
 import { api, downloadFile } from '../services/api';
-import { AuditEntry, ModelVersion, Run, Site, Task } from '../types';
+import { AuditEntry, ClinicalReport, GlobalReport, ModelVersion, Run, Site, SiteReport, Task, User } from '../types';
 import { ErrorNotice, Loading, PageHeader, StatusPill } from '../components/Common';
+import { AssessmentsPage } from './Assessments';
 import { LineChart, seriesColor } from '../components/LineChart';
 import { RoundChart } from '../components/RunReport';
 import {
@@ -440,10 +441,10 @@ const AdminReports: React.FC = () => {
 // Clinician: plain-language report on the models in use
 // ---------------------------------------------------------------------------------------------
 
-const ClinicalSummary: React.FC<{ task: Task; model: ModelVersion; run: Run | undefined }> = ({ task, model, run }) => {
+const ClinicalSummary: React.FC<{ task: Task; model: ModelVersion }> = ({ task, model }) => {
   const metric = headlineMetric(task);
   const op = operatingPoint(model.metrics.consortium);
-  const tested = run?.sites ? Object.values(run.sites).reduce((n, m) => n + (m.num_test || 0), 0) : null;
+  const tested = typeof model.metrics.consortium.n === 'number' ? model.metrics.consortium.n : null;
   const hospitals = model.training.site_ids.length;
   return (
     <div className="card stack">
@@ -479,7 +480,6 @@ const ClinicalSummary: React.FC<{ task: Task; model: ModelVersion; run: Run | un
                 : op.recall !== null
                   ? <>it flagged <strong>{pct(op.recall, 0)}</strong> of the patients who did progress when set to leave 70% of stable patients unflagged.</>
                   : 'recall and specificity were not recorded for this version.'}
-              {run?.decision_threshold !== undefined && <> A patient is flagged as elevated risk when the estimate is {pct(run.decision_threshold, 0)} or higher.</>}
             </p>
             <p>
               Its PR-AUC of {fmt(model.metrics.consortium[metric], 2)} summarises how well it ranks patients who progress above those
@@ -500,13 +500,12 @@ const ClinicalSummary: React.FC<{ task: Task; model: ModelVersion; run: Run | un
 
 const ClinicianReports: React.FC = () => {
   const [versions, setVersions] = useState<ModelVersion[] | null>(null);
-  const [runs, setRuns] = useState<Run[]>([]);
+  const [clinical, setClinical] = useState<ClinicalReport | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.modelVersions().then(setVersions).catch((e) => setError(e.message));
-    // Only used for the evaluation size and the decision threshold of the active model.
-    api.runs().then(setRuns).catch(() => undefined);
+    api.clinicalReport().then(setClinical).catch(() => undefined);
   }, []);
 
   if (error) return <ErrorNotice error={`Could not load the model report: ${error}`} />;
@@ -524,22 +523,293 @@ const ClinicianReports: React.FC = () => {
       {active.length === 0 ? (
         <div className="card"><EmptyState title="No active model">A report is available once the site administrator activates a model version.</EmptyState></div>
       ) : active.map(({ task, model }) => (
-        <ClinicalSummary key={task} task={task} model={model} run={runs.find((r) => r.model_version === model.version_id)} />
+        <ClinicalSummary key={task} task={task} model={model} />
       ))}
-      <div className="card small secondary">
-        Reports for individual patients are produced from each assessment on the patient's record, under Patients.
+      {clinical && (
+        <div className="card stack">
+          <Section title="Limitations">
+            <ul className="small secondary" style={{ margin: 0, paddingLeft: '1.1rem' }}>
+              {clinical.limitations.map((l) => <li key={l}>{l}</li>)}
+            </ul>
+          </Section>
+          <Section title="How explanations work"><p className="small secondary">{clinical.explanations}</p></Section>
+        </div>
+      )}
+    </>
+  );
+};
+
+// ---------------------------------------------------------------------------------------------
+// Super administrator: federation overview
+// ---------------------------------------------------------------------------------------------
+
+const scoreText = (v: number | null | undefined) => (v === null || v === undefined ? '-' : fmt(v));
+const PARTICIPATION_TONE: Record<string, 'green' | 'amber' | 'red' | 'grey'> = {
+  participating: 'green', skipped: 'amber', paused: 'amber', automation_paused: 'amber', blocked: 'red', 'not requested': 'grey',
+};
+
+const AuditTable: React.FC<{ entries: AuditEntry[]; empty: string }> = ({ entries, empty }) => entries.length === 0
+  ? <p className="small muted">{empty}</p> : (
+    <div className="table-wrap">
+      <table className="table">
+        <thead><tr><th>Time</th><th>Actor</th><th>Event</th><th>Target</th><th>Detail</th></tr></thead>
+        <tbody>
+          {entries.map((e) => (
+            <tr key={e.id}>
+              <td className="small nowrap">{dateTime(e.ts)}</td>
+              <td className="small">{e.actor}</td>
+              <td className="small">{ACTION_LABELS[e.action] || e.action.replace(/_/g, ' ')}</td>
+              <td className="mono small">{e.target || '-'}</td>
+              <td className="small secondary">{detailText(Object.fromEntries(Object.entries(e.detail).filter(([k]) => k !== 'request_id')))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
+const FederationReport: React.FC = () => {
+  const [report, setReport] = useState<GlobalReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.globalReport().then(setReport).catch((e) => setError(e.message)); }, []);
+  if (error) return <ErrorNotice error={`Could not load the federation report: ${error}`} />;
+  if (!report) return <div className="card"><Loading what="Loading federation report" /></div>;
+  const names = Object.fromEntries(report.hospitals.map((h) => [h.site_id, h.name]));
+  const t = report.training;
+  return (
+    <>
+      <div className="stat-strip">
+        <div className="stat"><div className="stat-label">Hospitals</div><div className="stat-value">{report.hospitals.length}</div>
+          {report.disabled_hospitals.length > 0 && <div className="stat-hint">{report.disabled_hospitals.length} disabled</div>}</div>
+        <div className="stat"><div className="stat-label">Training runs (30 days)</div><div className="stat-value">{t.last_30_days}</div><div className="stat-hint">{t.total} in total</div></div>
+        <div className="stat"><div className="stat-label">Release gate</div><div className="stat-value">{report.release_gate.passed} passed · {report.release_gate.failed} failed</div></div>
+        <div className="stat"><div className="stat-label">Revocations</div><div className="stat-value">{report.lifecycle.revocations}</div></div>
+        <div className="stat"><div className="stat-label">Audit chain</div><div className="stat-value">{report.audit_summary.chain.intact ? <Badge tone="green">Intact</Badge> : <Badge tone="red">Broken</Badge>}</div>
+          <div className="stat-hint">{report.audit_summary.chain.entries} entries</div></div>
+      </div>
+
+      <div className="card">
+        <div className="card-title"><h2>Hospital participation and Site Agent health</h2><span className="small muted">From each hospital's latest heartbeat</span></div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Hospital</th><th>Participation</th><th>Site Agent</th><th>Data readiness</th><th>Drift</th><th>Last successful training</th></tr></thead>
+            <tbody>
+              {report.hospitals.map((h) => (
+                <tr key={h.site_id}>
+                  <td>{h.name}<span className="sub mono">{h.site_id}</span></td>
+                  <td>{h.participation === 'PAUSED' ? <Badge tone="amber">Paused</Badge> : h.skip_next_round ? <Badge tone="amber">Skipping next round</Badge> : <Badge tone="green">Participating</Badge>}
+                    {!h.automation_enabled && <span className="sub">Automation paused</span>}</td>
+                  <td>{h.agent_state === 'online' ? <Badge tone="green">Online</Badge> : h.agent_state === 'stale' ? <Badge tone="amber">No recent heartbeat</Badge> : <Badge tone="grey">Not reported</Badge>}
+                    <span className="sub">{h.last_heartbeat ? dateTime(h.last_heartbeat) : 'Agent has not reported recently.'}</span></td>
+                  <td>{h.data_readiness === 'blocked' ? <Badge tone="red">Training blocked</Badge> : h.data_readiness === 'ready' ? <Badge tone="green">Ready</Badge>
+                    : h.data_readiness === 'warning' ? <Badge tone="amber">Warnings</Badge> : <Badge tone="grey">Unknown</Badge>}
+                    {h.readiness_issues.length > 0 && <span className="sub">{h.readiness_issues.join(', ')}</span>}</td>
+                  <td>{h.drift === 'alert' ? <Badge tone="amber">Drift alert</Badge> : h.drift === 'ok' ? <Badge tone="green">No drift</Badge> : <Badge tone="grey">{h.drift === 'no_baseline' ? 'No baseline yet' : 'Unknown'}</Badge>}
+                    {h.drift_features.length > 0 && <span className="sub">{h.drift_features.join(', ')}</span>}</td>
+                  <td className="small secondary">{h.last_successful_training ? dateTime(h.last_successful_training) : 'Never'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title"><h2>Aggregate performance, privacy and release gate</h2><span className="small muted">Latest completed run per task, test patients</span></div>
+        {Object.values(report.performance).every((p) => !p) ? <EmptyState title="No report data is available for this period.">Results appear after the first completed training run.</EmptyState> : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Task</th><th>Run</th><th className="num">Consortium</th>{report.hospitals.map((h) => <th key={h.site_id} className="num">{h.name}</th>)}
+                <th className="num">Max epsilon</th><th>Release gate</th><th>Model</th></tr></thead>
+              <tbody>
+                {(Object.entries(report.performance) as Array<[Task, GlobalReport['performance'][Task]]>).filter(([, p]) => p).map(([task, p]) => (
+                  <tr key={task}>
+                    <td>{TASK_LABELS[task]}<span className="sub">{METRIC_LABELS[p!.metric] || p!.metric}</span></td>
+                    <td className="mono small">{p!.run_id}</td>
+                    <td className="num">{scoreText(p!.consortium_score)}</td>
+                    {report.hospitals.map((h) => <td key={h.site_id} className="num">{scoreText(p!.site_scores?.[h.site_id])}</td>)}
+                    <td className="num">{p!.max_epsilon === null || p!.max_epsilon === undefined ? 'no DP' : `${fmt(p!.max_epsilon, 2)} / ${report.policy.max_epsilon}`}</td>
+                    <td>{p!.gate_passed ? <Badge tone="green">Passed</Badge> : <Badge tone="red">Failed</Badge>}</td>
+                    <td className="mono small">{p!.model_version || '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-title"><h2>Recent training runs and participation</h2></div>
+        {t.recent.length === 0 ? <EmptyState title="No report data is available for this period." /> : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Run</th><th>Started</th><th>Trigger</th><th>Status</th><th>Participation</th><th className="num">Result</th><th>Release gate</th></tr></thead>
+              <tbody>
+                {t.recent.map((r) => (
+                  <tr key={r.run_id}>
+                    <td className="mono small">{r.run_id}<span className="sub">{TASK_LABELS[r.task]}</span></td>
+                    <td className="small nowrap">{dateTime(r.started_at)}</td>
+                    <td className="small">{r.trigger}</td>
+                    <td><StatusPill status={r.status} /></td>
+                    <td className="small">{Object.entries(r.participation).map(([s, st]) => (
+                      <div key={s}><Badge tone={PARTICIPATION_TONE[st] || 'grey'}>{names[s] || s}: {st.replace('_', ' ')}</Badge></div>))}</td>
+                    <td className="num">{scoreText(r.consortium_score)}</td>
+                    <td>{r.gate_passed === null ? '-' : r.gate_passed ? <Badge tone="green">Passed</Badge> : <Badge tone="red">Failed</Badge>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="grid-2">
+        <div className="card stack">
+          <Section title="Model lifecycle">
+            <KeyValues items={[
+              ...Object.entries(report.lifecycle.by_stage).map(([stage, n]) => [stage.charAt(0) + stage.slice(1).toLowerCase(), String(n)] as [string, React.ReactNode]),
+              ['Active progression model', report.lifecycle.active.progression || 'none'],
+              ['Active staging model', report.lifecycle.active.staging || 'none'],
+            ]} />
+          </Section>
+        </div>
+        <div className="card stack">
+          <Section title="Security and egress (30 days)">
+            <KeyValues items={[
+              ['Payloads blocked during training', String(report.security_events.payloads_blocked_in_training)],
+              ...Object.entries(report.security_events.counts_30_days).map(([a, n]) => [ACTION_LABELS[a] || a.replace(/_/g, ' '), String(n)] as [string, React.ReactNode]),
+            ]} />
+            {Object.keys(report.security_events.counts_30_days).length === 0 && <p className="small muted">No security events in the last 30 days.</p>}
+          </Section>
+        </div>
+      </div>
+
+      <div className="card stack">
+        <Section title="Drift alerts" hint="Raised by Site Agents; reviewed by people, never acted on automatically">
+          <AuditTable entries={report.drift_alerts} empty="No drift alerts have been raised." />
+        </Section>
+      </div>
+      <div className="card stack">
+        <Section title="Audit summary (30 days)">
+          <KeyValues items={Object.entries(report.audit_summary.counts_30_days).map(([a, n]) => [ACTION_LABELS[a] || a.replace(/_/g, ' '), String(n)] as [string, React.ReactNode])} />
+        </Section>
+      </div>
+      <p className="small muted">Generated {dateTime(report.generated_at)}. Federation reports hold aggregate results and operational status only, never patient records.</p>
+    </>
+  );
+};
+
+// ---------------------------------------------------------------------------------------------
+// Hospital administrator: one hospital
+// ---------------------------------------------------------------------------------------------
+
+const HospitalReport: React.FC = () => {
+  const [report, setReport] = useState<SiteReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.siteReport().then(setReport).catch((e) => setError(e.message)); }, []);
+  if (error) return <ErrorNotice error={`Could not load your hospital's report: ${error}`} />;
+  if (!report) return <div className="card"><Loading what="Loading report" /></div>;
+  const site = report.hospital.site_id;
+  const r = report.local_checks?.readiness;
+  return (
+    <>
+      <div className="card">
+        <div className="card-title"><h2>Local training</h2><span className="small muted">Runs your hospital was asked to join, with your hospital's own results</span></div>
+        {report.training.length === 0 ? <EmptyState title="No report data is available for this period.">Your hospital has not been part of a training run yet.</EmptyState> : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Run</th><th>Started</th><th>Participation</th><th className="num">Your result</th><th className="num">Alone</th>
+                <th className="num">Consortium</th><th className="num">Your epsilon</th><th>Your validation</th><th>Model</th></tr></thead>
+              <tbody>
+                {report.training.map((t) => {
+                  const st = t.participation[site];
+                  return (
+                    <tr key={t.run_id}>
+                      <td className="mono small">{t.run_id}<span className="sub">{TASK_LABELS[t.task]}</span></td>
+                      <td className="small nowrap">{dateTime(t.started_at)}</td>
+                      <td><Badge tone={PARTICIPATION_TONE[st] || 'grey'}>{st === 'skipped' ? 'Hospital opted out of this training round.' : st.replace('_', ' ')}</Badge></td>
+                      <td className="num">{scoreText(t.site_score)}</td>
+                      <td className="num" title="Your hospital training on its own data only">{scoreText(t.site_local_only)}</td>
+                      <td className="num">{scoreText(t.consortium_score)}</td>
+                      <td className="num">{t.site_epsilon === null || t.site_epsilon === undefined ? '-' : fmt(t.site_epsilon, 2)}</td>
+                      <td>{t.site_validation === null || t.site_validation === undefined ? <span className="muted">-</span> : t.site_validation ? <Badge tone="green">Passed</Badge> : <Badge tone="red">Failed</Badge>}</td>
+                      <td className="mono small">{t.model_version || '-'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      <div className="grid-2">
+        <div className="card stack">
+          <Section title="Data readiness and drift">
+            <KeyValues items={[
+              ['Data readiness', r ? `${r.status}${r.issues.length ? `: ${r.issues.join(', ')}` : ''}` : 'not checked yet'],
+              ['Records', r?.record_count != null ? r.record_count.toLocaleString() : '-'],
+              ['Labelled MCI patients', r?.labelled != null ? r.labelled.toLocaleString() : '-'],
+              ['Drift', report.local_checks ? report.local_checks.drift.status.replace('_', ' ') : 'not checked yet'],
+            ]} />
+          </Section>
+        </div>
+        <div className="card stack">
+          <Section title="Local model deployment">
+            <KeyValues items={[
+              ['Progression model', report.deployment.active.progression || 'none'],
+              ['Staging model', report.deployment.active.staging || 'none'],
+            ]} />
+          </Section>
+        </div>
+      </div>
+      <div className="card stack">
+        <Section title="Site Agent activity"><AuditTable entries={report.agent_activity} empty="The Site Agent has not recorded any events yet." /></Section>
+      </div>
+      <div className="card stack">
+        <Section title="Local audit events" hint="Actions by your hospital's staff and Site Agent, and actions about your hospital">
+          <AuditTable entries={report.audit} empty="No report data is available for this period." />
+        </Section>
       </div>
     </>
   );
 };
 
-export const ReportsPage: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => (
-  <div className="page admin-page">
-    <PageHeader icon={<FileText size={28} />} title="Reports">
-        {isAdmin
-          ? 'Training reports per federated run: results by site, privacy and security, release gate and audit trail.'
-          : 'How the models used on this node performed in evaluation, in plain language.'}
-    </PageHeader>
-    {isAdmin ? <AdminReports /> : <ClinicianReports />}
-  </div>
+/** Clinicians: the assessment reports page (Assessments.tsx, unchanged) followed by the model information. */
+const ClinicianReportsPage: React.FC<{ onOpenPatient: (id: number) => void }> = ({ onOpenPatient }) => (
+  <>
+    <AssessmentsPage mode="reports" onOpenPatient={onOpenPatient} />
+    <div className="page admin-page" style={{ paddingTop: 0 }}>
+      <h2>Model information</h2>
+      <ClinicianReports />
+    </div>
+  </>
 );
+
+export const ReportsPage: React.FC<{ user: User; onOpenPatient?: (id: number) => void }> = ({ user, onOpenPatient }) => {
+  if (user.role === 'CLINICIAN') return <ClinicianReportsPage onOpenPatient={onOpenPatient || (() => undefined)} />;
+  const isSuper = user.role === 'SUPER_ADMIN';
+  return (
+    <div className="page admin-page">
+      <PageHeader icon={<FileText size={28} />} title="Reports">
+        {isSuper
+          ? 'Federation reports: hospital participation, Site Agent health, aggregate performance, privacy, release gate, lifecycle, security and audit.'
+          : 'Your hospital: local training and results, data readiness, Site Agent activity, model deployment and audit events.'}
+      </PageHeader>
+      {isSuper ? <SuperAdminReports /> : <HospitalReport />}
+    </div>
+  );
+};
+
+const SuperAdminReports: React.FC = () => {
+  const [tab, setTab] = useState<'federation' | 'runs'>('federation');
+  return (
+    <>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'federation'} className={tab === 'federation' ? 'active' : ''} onClick={() => setTab('federation')}>Federation overview</button>
+        <button role="tab" aria-selected={tab === 'runs'} className={tab === 'runs' ? 'active' : ''} onClick={() => setTab('runs')}>Training runs and audit</button>
+      </div>
+      {tab === 'federation' ? <FederationReport /> : <AdminReports />}
+    </>
+  );
+};

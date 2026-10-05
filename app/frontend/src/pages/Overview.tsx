@@ -402,7 +402,7 @@ const UserActivity: React.FC<{ sessions: SessionActivity[]; automatic: AuditEntr
           <tbody>
             {shown.map((s) => (
               <tr key={`${s.username}-${s.signed_in_at}`}>
-                <td>{s.full_name}<div className="muted">{s.role === 'ADMIN' ? 'administrator' : 'clinician'}</div></td>
+                <td>{s.full_name}<div className="muted">{s.role === 'CLINICIAN' ? 'clinician' : s.role === 'HOSPITAL_ADMIN' ? 'hospital administrator' : 'super administrator'}</div></td>
                 <td>{dateTime(s.signed_in_at)}<div className="muted">{duration(s.duration_s)}</div></td>
                 <td><Pill tone={STATE_TONE[s.state]}>{s.state}</Pill></td>
                 <td>

@@ -1,4 +1,10 @@
 import {
+  ActivationCheck,
+  ClinicalReport,
+  FederationPolicy,
+  GlobalReport,
+  LocalChecks,
+  SiteReport,
   Assessment,
   AssessmentResult,
   AssessmentSummary,
@@ -158,9 +164,26 @@ export const api = {
   addSite: (body: { name: string; location: string; num_patients: number }) => post<RemovedSite>('/consortium/sites', body),
   removeSite: (siteId: string) => request<void>(`/consortium/sites/${siteId}`, { method: 'DELETE' }),
   restoreSite: (siteId: string) => post<void>(`/consortium/sites/${siteId}/restore`),
+  site: (siteId: string) => request<Site>(`/consortium/sites/${siteId}`),
+  setParticipation: (siteId: string, action: 'participate' | 'skip' | 'pause' | 'resume', reason = '') =>
+    post<unknown>(`/consortium/sites/${siteId}/participation`, { action, reason }),
+  setAutomation: (siteId: string, enabled: boolean, reason = '') =>
+    post<unknown>(`/consortium/sites/${siteId}/automation`, { enabled, reason }),
+  runAgentCheck: (siteId: string) => post<LocalChecks>(`/consortium/sites/${siteId}/agent/check`),
+  confirmRecordCount: (siteId: string) => post<LocalChecks>(`/consortium/sites/${siteId}/readiness/confirm-records`),
+  federationPolicy: () => request<FederationPolicy>('/federation/policy'),
+  updatePolicy: (changes: Partial<FederationPolicy['policy']>) =>
+    request<FederationPolicy['policy']>('/federation/policy', { method: 'PUT', body: JSON.stringify(changes) }),
+
+  globalReport: () => request<GlobalReport>('/reports/global'),
+  siteReport: () => request<SiteReport>('/reports/site'),
+  clinicalReport: () => request<ClinicalReport>('/reports/clinical'),
 
   modelVersions: () => request<ModelVersion[]>('/model-versions'),
   activate: (versionId: string) => post<ModelVersion>(`/model-versions/${versionId}/activate`),
+  activationChecks: (versionId: string) => request<ActivationCheck[]>(`/model-versions/${versionId}/activation-checks`),
+  revoke: (versionId: string, reason: string) =>
+    post<{ revoked: ModelVersion; restored: ModelVersion | null }>(`/model-versions/${versionId}/revoke`, { reason }),
   rollback: (task: Task, reason: string) =>
     post<{ withdrawn: ModelVersion; restored: ModelVersion | null }>(`/model-versions/rollback/${task}`, { reason }),
 
