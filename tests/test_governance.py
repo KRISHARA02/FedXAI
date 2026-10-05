@@ -375,6 +375,100 @@ def test_a_forged_revocation_is_not_trusted(client, users):
         json.dump(records, open(path, "w"))
 
 
+# --- which hospitals a round covers -------------------------------------------------------------
+
+def test_a_paused_hospital_is_still_checked_by_the_release_gate(client, users):
+    from backend.services import clinical_service
+    from backend.services.consortium_service import consortium
+
+    active = clinical_service.registry().active("progression")["version_id"]
+    consortium._update_state("hospital_b", participation="PAUSED")
+    try:
+        run = train(client, users["admin"], 3)
+    finally:
+        consortium._update_state("hospital_b", participation="ACTIVE")
+    assert run["config"]["site_ids"] == ["hospital_a", "hospital_c"]
+    check = next(c for c in run["gate"]["checks"] if c["check"].startswith("hospital_b"))
+    assert check["check"].endswith(f"vs {active} (did not train)")
+    assert "hospital_b" in run["gate"]["evaluated_sites"]
+    # Its result is part of the gate decision, and shows in its own administrator's validation view.
+    assert run["gate"]["passed"] == all(c["passed"] for c in run["gate"]["checks"])
+    own = next(v for v in client.get("/api/model-versions", headers=users["admin.b"]).json()
+               if v["version_id"] == run["model_version"])
+    assert set(own["hospital_validation"]) == {"hospital_b"}
+
+
+def test_a_version_never_checked_at_this_hospital_is_not_activated(client, users):
+    from backend.services import lifecycle_service
+
+    entry = {"version_id": "progression-v9.0", "status": "released", "file": "missing.json", "sha256": "0" * 64,
+             "metrics": {"sites": {"hospital_b": {"epsilon": 1.0}, "hospital_c": {"epsilon": 1.0}}},
+             "gate": {"evaluated_sites": ["hospital_b", "hospital_c"]}}
+    coverage = next(c for c in lifecycle_service.activation_checks(entry) if c["check"] == "hospital_coverage")
+    assert not coverage["passed"] and settings.NODE_SITE_ID in coverage["detail"]
+    entry["gate"]["evaluated_sites"].append(settings.NODE_SITE_ID)  # sat the round out but was evaluated
+    coverage = next(c for c in lifecycle_service.activation_checks(entry) if c["check"] == "hospital_coverage")
+    assert coverage["passed"]
+
+
+def test_scheduler_does_not_activate_while_this_hospitals_automation_is_paused(client, users):
+    from backend.services import clinical_service
+    from backend.services.consortium_service import consortium
+
+    reg = clinical_service.registry()
+    before = reg.active("progression")
+    version = next(e["version_id"] for e in reg.list_versions("progression")
+                   if e["status"] == "released" and not e["active"] and not reg.is_revoked(e["version_id"]))
+    consortium._update_state(settings.NODE_SITE_ID, automation_enabled=False)
+    try:
+        run = {"run_id": "run-test", "model_version": version}
+        consortium._activate_latest(run)
+    finally:
+        consortium._update_state(settings.NODE_SITE_ID, automation_enabled=True)
+    assert run["auto_activated"] is False and "Automation is paused" in run["activation_refused"]
+    assert clinical_service.registry().active("progression")["version_id"] == before["version_id"]
+
+
+def test_a_refused_start_keeps_the_hospitals_skip(client, users):
+    from backend.services.consortium_service import consortium
+
+    client.post("/api/consortium/sites/hospital_b/participation", json={"action": "skip", "reason": "Audit week"},
+                headers=users["admin.b"])
+    consortium._update_state("hospital_c", participation="PAUSED")
+    try:
+        response = client.post("/api/consortium/runs", json={"rounds": 2}, headers=users["admin"])
+        assert response.status_code == 409  # only hospital_a is left
+        assert consortium.hospital_state("hospital_b")["skip_next_round"]["reason"] == "Audit week"
+    finally:
+        consortium._update_state("hospital_c", participation="ACTIVE")
+    run = train(client, users["admin"], 5)  # the next round that runs is the one hospital_b skips
+    assert "hospital_b" not in run["config"]["site_ids"]
+    assert consortium.hospital_state("hospital_b")["skip_next_round"] is None
+
+
+def test_policy_never_loosens_a_stricter_run(client, users):
+    from backend.services.consortium_service import consortium
+    from ml.federated.federation import FederationConfig
+
+    run = consortium.start(FederationConfig(rounds=2, seed=6, max_epsilon=4.0, gate_tolerance=0.005),
+                           {"username": "admin", "role": "SUPER_ADMIN"})
+    consortium.wait_idle()
+    assert run["config"]["max_epsilon"] == 4.0 and run["config"]["gate_tolerance"] == 0.005
+    assert any("epsilon <= 4.0" in c["check"] for c in run["gate"]["checks"])
+
+
+def test_a_finished_run_is_complete_when_it_says_so(client, users):
+    from backend.services.consortium_service import consortium
+
+    response = client.post("/api/consortium/runs", json={"rounds": 2, "seed": 8}, headers=users["admin"])
+    run_id = response.json()["run_id"]
+    while (run := consortium.get_run(run_id))["status"] == "running":
+        time.sleep(0.01)
+    # Saved, timestamped and its hospitals' baselines written at the moment it stops being "running".
+    assert run["finished_at"] and os.path.exists(os.path.join(consortium.runs_dir, f"{run_id}.json"))
+    assert consortium.hospital_state("hospital_a")["last_training"] == run["started_at"]
+
+
 def test_model_views_are_scoped(client, users):
     hospital = client.get("/api/model-versions", headers=users["admin.b"]).json()
     assert hospital and all(set(v["metrics"]["sites"]) <= {"hospital_b"} for v in hospital)

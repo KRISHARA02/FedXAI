@@ -7,7 +7,10 @@ still verified with the shared key and reported as such.
 
 Keys: FEDXAI_SIGNING_PRIVATE_KEY_FILE (federation only) and FEDXAI_SIGNING_PUBLIC_KEY_FILE (every
 node), PEM files. In development a key pair is created on first use next to the registry
-(data/federation/keys/); outside development a missing private key means models cannot be signed.
+(data/federation/keys/), but only while nothing has been signed yet (`create`): once models or
+revocations are signed, a missing key is an error to fix by restoring the key files, never a reason
+to make a new key that would leave every signed model unverifiable. Outside development a missing
+private key means models cannot be signed.
 """
 
 import os
@@ -23,19 +26,24 @@ class SigningError(Exception):
 
 
 class FederationKeys:
-    def __init__(self, key_dir: str, private_path: Optional[str] = None, public_path: Optional[str] = None) -> None:
+    def __init__(self, key_dir: str, private_path: Optional[str] = None, public_path: Optional[str] = None,
+                 create: bool = True) -> None:
         self.private_path = private_path or os.getenv("FEDXAI_SIGNING_PRIVATE_KEY_FILE") or os.path.join(key_dir, "federation_signing_key.pem")
         self.public_path = public_path or os.getenv("FEDXAI_SIGNING_PUBLIC_KEY_FILE") or os.path.join(key_dir, "federation_public_key.pem")
         self._private: Optional[Ed25519PrivateKey] = None
         self._public: Optional[Ed25519PublicKey] = None
-        if not os.path.exists(self.public_path) and not os.path.exists(self.private_path) \
+        if create and not os.path.exists(self.public_path) and not os.path.exists(self.private_path) \
                 and os.getenv("ENVIRONMENT", "development") == "development":
             self._create(key_dir)
 
     def _create(self, key_dir: str) -> None:
-        os.makedirs(key_dir, exist_ok=True)
+        os.makedirs(os.path.dirname(os.path.abspath(self.private_path)), exist_ok=True)
         private = Ed25519PrivateKey.generate()
-        with open(self.private_path, "wb") as f:
+        try:  # exclusive: when two threads or processes start at once, only one key pair is made
+            f = open(self.private_path, "xb")
+        except FileExistsError:
+            return
+        with f:
             f.write(private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                           serialization.NoEncryption()))
         try:
@@ -58,7 +66,8 @@ class FederationKeys:
             elif os.path.exists(self.private_path):
                 self._public = self._load_private().public_key()
             else:
-                raise SigningError("No federation public key: set FEDXAI_SIGNING_PUBLIC_KEY_FILE")
+                raise SigningError(f"No federation public key at {self.public_path}: restore the federation key files "
+                                   "(or set FEDXAI_SIGNING_PUBLIC_KEY_FILE)")
         return self._public
 
     def _load_private(self) -> Ed25519PrivateKey:

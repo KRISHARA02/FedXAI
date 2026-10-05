@@ -9,6 +9,8 @@ refusal is audited; there is no override:
     release gate      the version passed it when it was trained (no hospital worse than allowed)
     privacy           every hospital's epsilon is within the current federation policy
     revocation        the version is not on the signed revocation list
+    this hospital     the version was trained or evaluated at this node's hospital (the one whose
+                      clinicians it will serve), so it is never activated where it was not checked
     integrity         the file matches its SHA-256 and the federation's signature
     health check      the version loads and returns valid probabilities
 """
@@ -16,6 +18,7 @@ refusal is audited; there is no override:
 from typing import Optional
 
 from backend.core import audit
+from backend.core.config import settings
 from ml.model_registry import RegistryError
 
 
@@ -56,6 +59,11 @@ def activation_checks(entry: dict) -> list:
         {"check": "revocation", "passed": not reg.is_revoked(entry["version_id"]),
          "detail": "not revoked" if not reg.is_revoked(entry["version_id"]) else "Model revoked and unavailable for activation"},
     ]
+    node = settings.NODE_SITE_ID
+    evaluated = set(entry["metrics"].get("sites", {})) | set(entry.get("gate", {}).get("evaluated_sites", []))
+    checks.append({"check": "hospital_coverage", "passed": node in evaluated,
+                   "detail": f"evaluated at {node}" if node in evaluated else
+                   f"Model was never trained or evaluated at {node}, where it would be used"})
     signature = reg.signature_status(entry)
     checks.append({"check": "signature", "passed": signature.startswith("verified"), "detail": signature})
     if all(c["passed"] for c in checks):

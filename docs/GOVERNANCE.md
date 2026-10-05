@@ -97,14 +97,18 @@ is classified:
 |---|---|
 | `participating` | active, not skipping, data ready |
 | `paused` | the hospital administrator paused participation |
-| `skipped` | the hospital administrator skipped this round (cleared after one round) |
+| `skipped` | the hospital administrator skipped this round (cleared only once a round has completed without the hospital; a refused, failed or cancelled start keeps it) |
 | `automation_paused` | scheduled round, and the hospital paused its Site Agent's automation |
 | `blocked` | the Site Agent's readiness check failed (§6) |
 
 Hospitals that are left out are recorded in the run (`participation`) and in the audit log
-(`training_skipped` or `training_blocked`). This is not treated as a failure. A run needs at least two
-participating hospitals, otherwise it is refused. FedAvg, FedProx, SCAFFOLD, DP-SGD, calibration and
-the release gate are unchanged: they run over the participating hospitals.
+(`training_skipped` or `training_blocked`, written only once the run has actually started). This is not
+treated as a failure. A run needs at least two participating hospitals, otherwise it is refused.
+FedAvg, FedProx, SCAFFOLD, DP-SGD and calibration are unchanged and run over the participating
+hospitals. The release gate also covers the member hospitals that sat the round out (§8).
+
+A run is shown as finished only when everything after training is done: the hospitals' baselines, the
+scheduler's activation request and the saved run record.
 
 ## 5. The FedXAI Site Agent (`app/ml/federated/site_agent.py`, `app/backend/services/site_agent_service.py`)
 
@@ -207,21 +211,30 @@ TRAINING → EVALUATION → RELEASE GATE → RELEASED → HOSPITAL VALIDATION �
 * **Authority.** The registry is the only store of lifecycle state. The lifecycle service is the only
   path that changes it, so a super administrator's request, the scheduler and a Site Agent's automatic
   rollback are all validated and audited the same way.
-* **Release gate** (unchanged): no hospital's held-out score may drop more than the tolerance below the
+* **Release gate:** no member hospital's held-out score may drop more than the tolerance below the
   active version, and every hospital's epsilon must be within the privacy budget. Each result is
   audited (`release_gate_passed` / `release_gate_failed`).
-* **Hospital validation:** each participating hospital's own comparison inside the gate, shown per
-  hospital on Model versions.
+  * Hospitals that trained are compared as before.
+  * Member hospitals that sat the round out (paused, skipping, blocked) are compared too: the new and
+    the active version are scored on their own held-out patients, inference only, nothing trains. The
+    check is marked "(did not train)".
+  * A member whose records cannot be read cannot be shown to be no worse off, so the gate fails. To
+    release without it, disable the hospital first.
+  * The gate records which hospitals it evaluated (`evaluated_sites`).
+* **Hospital validation:** each hospital's own comparison inside the gate, shown per hospital on Model
+  versions.
 * **Activation is a request.** It succeeds only if all of these pass:
   * release gate passed;
   * every hospital's epsilon within the *current* policy;
   * not revoked;
+  * trained or evaluated at this node's hospital, whose clinicians would use it;
   * file hash and federation signature valid;
   * health check (loads and returns valid probabilities).
 
   Otherwise it is refused and audited (`model_activation_rejected`). There is no override path. The
   monthly scheduler uses the same request: a version that fails is not activated, and the current one
-  stays.
+  stays. The scheduler also does not activate anything while this node's hospital has paused its
+  Site Agent's automation; the version stays released for an administrator to activate.
 * **Rollback** means returning to a previous trusted model. It is triggered by an administrator (with a
   reason) or automatically when the active artefact cannot be loaded during an assessment. The active
   version is withdrawn, and the version it replaced is restored after its own health check (or the
@@ -233,7 +246,9 @@ TRAINING → EVALUATION → RELEASE GATE → RELEASED → HOSPITAL VALIDATION �
     `issued_by`, signature) to `data/registry/revocations.json`.
 
   A revoked version can never be activated, restored or loaded. Hospitals verify each record with the
-  public key; a record without a valid federation signature is ignored and shown as invalid.
+  public key; a record without a valid federation signature is ignored and shown as invalid. The
+  registry also keeps its own record of each revocation, so a revoked version stays revoked even if
+  the key that signed the revocation is later lost or replaced.
 
 ## 9. Model signing (`app/ml/signing.py`)
 
@@ -242,7 +257,11 @@ TRAINING → EVALUATION → RELEASE GATE → RELEASED → HOSPITAL VALIDATION �
 * Keys come from:
   * `FEDXAI_SIGNING_PRIVATE_KEY_FILE`, on the federation node only;
   * `FEDXAI_SIGNING_PUBLIC_KEY_FILE`, on every node.
-* In development a key pair is created on first use in `data/federation/keys/` (git-ignored).
+* In development a key pair is created on first use in `data/federation/keys/` (git-ignored), but only
+  while nothing in the registry is signed with one. After that a missing key is reported ("Key
+  unavailable"), never silently replaced: back up `data/federation/keys/` with `data/registry/`.
+* A version that this node cannot verify because the key is missing, or is not the key it was signed
+  with, gives no result and is not rolled back automatically: it is a setup problem, not a faulty model.
 * `GET /api/federation/public-key` serves the public key.
 * Versions registered before this change carry the older shared-key HMAC. They are still verified that
   way and shown as "Shared key (older)".
@@ -252,6 +271,8 @@ TRAINING → EVALUATION → RELEASE GATE → RELEASED → HOSPITAL VALIDATION �
 `GET/PUT /api/federation/policy` holds the privacy budget, the release-gate tolerance, and whether a
 scheduled run's model is activated automatically (still subject to every activation check). The
 platform limits (epsilon ≤ 5, tolerance ≤ 0.02) can only be **tightened**: a looser value is refused.
+The policy is a ceiling for every run: a run (or script) that asks for a stricter epsilon or tolerance
+keeps its own value.
 Each change is audited with its before and after values.
 
 ## 11. Audit
@@ -329,6 +350,8 @@ No report contains patient-level data (`test_global_report_holds_no_patient_data
   * request ids;
   * the database migration.
 * `tests/test_rollback.py` covers rollback.
+* `tests/test_model_safety.py` covers the release gate for hospitals that sat a round out, version ids
+  in heartbeats, a lost or different federation key, and revocations after a key change.
 * The existing suites still pass unchanged, apart from two tests updated to the new rules:
   * the registry tamper test now uses a different public key instead of a different shared key;
   * a version that fails its health check is now refused before activation rather than activated and

@@ -365,7 +365,7 @@ export interface ModelVersion {
   revoked_at?: string;
   revoked_by?: string;
   revoked_reason?: string;
-  signature_status?: 'verified' | 'verified_shared_key' | 'invalid' | 'missing_file';
+  signature_status?: 'verified' | 'verified_shared_key' | 'invalid' | 'missing_file' | 'key_unavailable';
   key_id?: string;
   /** Per hospital: did its held-out result stay within the release-gate tolerance? (own hospital only for hospital administrators) */
   hospital_validation?: Record<string, { status: 'passed' | 'failed' | 'baseline'; detail: string }>;

@@ -51,7 +51,7 @@ HEARTBEAT_LISTS = {
                          "model_inputs", "missing_values", "unreadable"},
     "drift_signals": {"input_shift", "missing_pattern", "prediction_shift", "clinician_disagreement"},
 }
-VERSION_ID_PATTERN = re.compile(r"^(progression|staging)-v\d{1,4}\.\d{1,4}$")
+VERSION_ID_PATTERN = re.compile(r"^(progression|staging)-v\d{1,4}(\.\d{1,4})?$")  # v3 (older) or v3.1
 TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(\+00:00|Z)$")
 
 ALLOWED_METRICS = {

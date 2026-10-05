@@ -126,7 +126,15 @@ class SiteAgentService:
     def run_all(self) -> Dict[str, dict]:
         from backend.services.consortium_service import consortium
 
-        return {s.site_id: self.run(s.site_id) for s in consortium.members()}
+        results, errors = {}, []
+        for site in consortium.members():  # one hospital's failure does not silence the others
+            try:
+                results[site.site_id] = self.run(site.site_id)
+            except Exception as exc:
+                errors.append(f"{site.site_id}: {exc}")
+        if errors:
+            raise RuntimeError("; ".join(errors))
+        return results
 
     def refresh(self) -> None:
         """Report now (after training or a model change) instead of waiting for the next cycle.

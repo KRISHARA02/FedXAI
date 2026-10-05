@@ -37,7 +37,8 @@ def _hospital_validation(entry: dict) -> dict:
     """Per hospital: did its held-out score stay within the gate tolerance of the version active at the time?"""
     result = {}
     checks = {c["check"].split(" ")[0]: c for c in entry.get("gate", {}).get("checks", [])}
-    for site_id in entry["metrics"].get("sites", {}):
+    left_out = [c["check"].split(" ")[0] for c in entry.get("gate", {}).get("checks", []) if c["check"].endswith("(did not train)")]
+    for site_id in list(entry["metrics"].get("sites", {})) + left_out:
         check = checks.get(site_id)
         if check is None:
             result[site_id] = {"status": "baseline", "detail": "no version was in use to compare with when this one was trained"}
@@ -72,7 +73,7 @@ def _view(entry: dict, user: dict, reg, revoked: set) -> dict:
 @router.get("")
 def list_versions(user: dict = Depends(require("model:view_global", "model:view_self", "model:view_active"))):
     reg = clinical_service.registry()
-    revoked = {r["version_id"] for r in reg.revocations() if r["signature_valid"]}
+    revoked = reg.revoked_ids()
     entries = reg.list_versions()
     if not (has(user, "model:view_global") or has(user, "model:view_self")):
         entries = [e for e in entries if e["active"]]

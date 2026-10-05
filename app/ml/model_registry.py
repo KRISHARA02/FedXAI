@@ -35,7 +35,7 @@ import torch
 from ml.data.preprocessing import FeaturePreprocessor
 from ml.evaluation import calibration as calib
 from ml.models.tabular_mlp import TabularMLP
-from ml.signing import FederationKeys
+from ml.signing import FederationKeys, SigningError
 
 TASKS = {
     "progression": {"classes": ["sMCI", "pMCI"], "title": "Risk of progressing from mild cognitive impairment to dementia within 24 months"},
@@ -69,6 +69,12 @@ class RevokedError(RegistryError):
     """The version was revoked by the federation and must not be used."""
 
 
+class KeyUnavailableError(IntegrityError):
+    """The artefact cannot be checked on this node: the federation public key is missing, or is not the
+    key the version was signed with. A configuration problem, not a faulty model, so it must not trigger
+    an automatic rollback."""
+
+
 class LoadedModel:
     """An artefact loaded for inference on a node."""
 
@@ -98,7 +104,9 @@ class ModelRegistry:
     def __init__(self, root: str = os.path.join("data", "registry"), signing_key: Optional[str] = None,
                  keys: Optional[FederationKeys] = None) -> None:
         self.root = root
-        self.keys = keys or FederationKeys(os.path.join(os.path.dirname(os.path.abspath(root)), "federation", "keys"))
+        # A new development key pair is made only while nothing in this registry is signed with one.
+        self.keys = keys or FederationKeys(os.path.join(os.path.dirname(os.path.abspath(root)), "federation", "keys"),
+                                           create=not self._holds_public_key_signatures())
         key = signing_key or os.getenv("FEDXAI_SIGNING_KEY")
         if not key and os.getenv("ENVIRONMENT", "development") != "development":
             raise RegistryError("FEDXAI_SIGNING_KEY must be set outside development (security register SEC-06)")
@@ -110,6 +118,11 @@ class ModelRegistry:
     @property
     def _index_path(self) -> str:
         return os.path.join(self.root, "index.json")
+
+    def _holds_public_key_signatures(self) -> bool:
+        if os.path.exists(os.path.join(self.root, "revocations.json")):
+            return True
+        return any(e.get("signature_ed25519") for e in self._read_index())
 
     def _read_index(self) -> List[dict]:
         if not os.path.exists(self._index_path):
@@ -152,11 +165,24 @@ class ModelRegistry:
             return []
         with open(self._revocations_path, encoding="utf-8") as f:
             records = json.load(f)
-        return [{**r, "signature_valid": self.keys.verify(self._revocation_bytes(r), r.get("signature"))} for r in records]
+        return [{**r, "signature_valid": self._verify_revocation(r)} for r in records]
+
+    def _verify_revocation(self, record: dict) -> bool:
+        try:
+            return self.keys.verify(self._revocation_bytes(record), record.get("signature"))
+        except SigningError:  # no public key here; is_revoked still honours the registry's own record
+            return False
+
+    def revoked_ids(self, entries: Optional[List[dict]] = None) -> set:
+        """Versions that must never be used: a revocation signed by the federation, or one the registry
+        itself recorded (kept even if the key that signed it is later lost or replaced). An entry added
+        to revocations.json without a valid signature is ignored."""
+        signed = {r["version_id"] for r in self.revocations() if r["signature_valid"]}
+        recorded = {e["version_id"] for e in (entries if entries is not None else self._read_index()) if e.get("revoked")}
+        return signed | recorded
 
     def is_revoked(self, version_id: str) -> bool:
-        """Only a revocation signed by the federation counts; a forged one is ignored (and shown as invalid)."""
-        return any(r["version_id"] == version_id and r["signature_valid"] for r in self.revocations())
+        return version_id in self.revoked_ids()
 
     def revoke(self, version_id: str, user: str, reason: str) -> dict:
         """Revoke a version everywhere. The caller restores another version first if this one is active."""
@@ -183,6 +209,8 @@ class ModelRegistry:
         """verified (public key), verified_shared_key (older HMAC), invalid, or missing_file. Never raises."""
         try:
             self.verify(entry)
+        except KeyUnavailableError:
+            return "key_unavailable"
         except IntegrityError as exc:
             return "missing_file" if "missing" in str(exc) else "invalid"
         return "verified" if entry.get("signature_ed25519") else "verified_shared_key"
@@ -303,7 +331,7 @@ class ModelRegistry:
             current = next((e for e in entries if e["task"] == task and e["active"]), None)
             if current is None:
                 raise RegistryError(f"No active {task} model to roll back")
-            revoked = {r["version_id"] for r in self.revocations() if r["signature_valid"]}
+            revoked = self.revoked_ids(entries)
             earlier = sorted((e for e in entries if e["task"] == task and e["status"] == "released"
                               and not e.get("withdrawn") and e["version_id"] not in revoked
                               and e["version"] < current["version"]),
@@ -335,6 +363,13 @@ class ModelRegistry:
         if digest != entry["sha256"]:
             raise IntegrityError(f"{entry['version_id']}: file hash does not match the registry")
         if entry.get("signature_ed25519"):
+            try:
+                key_id = self.keys.key_id
+            except SigningError as exc:
+                raise KeyUnavailableError(f"{entry['version_id']}: cannot be verified on this node: {exc}")
+            if entry.get("key_id") and entry["key_id"] != key_id:
+                raise KeyUnavailableError(f"{entry['version_id']}: signed with federation key {entry['key_id']}, "
+                                          f"but this node has key {key_id}; restore the federation key files")
             if not self.keys.verify(digest.encode(), entry["signature_ed25519"]):
                 raise IntegrityError(f"{entry['version_id']}: federation signature check failed")
         elif not entry.get("signature") or not hmac.compare_digest(self._sign(digest), entry["signature"]):

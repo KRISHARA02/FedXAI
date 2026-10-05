@@ -42,16 +42,19 @@ const SIGNATURE: Record<string, [string, 'green' | 'amber' | 'red']> = {
   verified_shared_key: ['Shared key (older)', 'amber'],
   invalid: ['Invalid', 'red'],
   missing_file: ['File missing', 'red'],
+  key_unavailable: ['Key unavailable', 'amber'],
 };
 
 const SignatureBadge: React.FC<{ v: ModelVersion }> = ({ v }) => {
   const [label, tone] = SIGNATURE[v.signature_status || ''] || ['Unknown', 'grey' as const];
   return <Badge tone={tone as 'green'} title={v.signature_status === 'verified' ? `Signed by the federation key ${v.key_id}` :
-    v.signature_status === 'verified_shared_key' ? 'Signed before public-key signing, with the shared key' : 'Failed integrity verification'}>{label}</Badge>;
+    v.signature_status === 'verified_shared_key' ? 'Signed before public-key signing, with the shared key'
+    : v.signature_status === 'key_unavailable' ? 'This node does not hold the federation key this version was signed with; restore the key files'
+    : 'Failed integrity verification'}>{label}</Badge>;
 };
 
 const ACTIVATION_CHECKS: Record<string, string> = {
-  release_gate: 'Release gate', privacy: 'Privacy budget', revocation: 'Not revoked', signature: 'Federation signature', health: 'Health check',
+  release_gate: 'Release gate', privacy: 'Privacy budget', revocation: 'Not revoked', hospital_coverage: 'Checked at this hospital', signature: 'Federation signature', health: 'Health check',
 };
 
 const VALIDATION_TONE = { passed: 'green', failed: 'red', baseline: 'grey' } as const;

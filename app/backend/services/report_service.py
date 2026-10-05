@@ -73,7 +73,7 @@ def _hospital_line(site) -> dict:
 
 
 def _lifecycle(reg) -> dict:
-    revoked = {r["version_id"] for r in reg.revocations() if r["signature_valid"]}
+    revoked = reg.revoked_ids()
     stages = Counter()
     for e in reg.list_versions():
         stage = ("REVOKED" if e["version_id"] in revoked else "REJECTED" if e["status"] == "rejected"

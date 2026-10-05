@@ -23,7 +23,7 @@ from backend.core.database import get_connection
 from ml.data.cohort import FEATURE_BY_NAME, FEATURES
 from ml.data.preprocessing import MissingDataError
 from ml.explainability.shapley import plain_language_summary, rank_contributions, shapley_values
-from ml.model_registry import TASKS, LoadedModel, ModelRegistry, RegistryError
+from ml.model_registry import TASKS, KeyUnavailableError, LoadedModel, ModelRegistry, RegistryError
 
 # Values recorded per visit; sex and education live on the patient, age is derived.
 VISIT_FIELDS = [f.name for f in FEATURES if f.name not in ("age", "sex", "education_years")]
@@ -265,6 +265,12 @@ def run_assessment(visit_id: int, user: dict, override_values: Optional[dict] = 
             continue
         try:
             model = load_model(entry)
+        except KeyUnavailableError as exc:  # this node cannot check signatures: a setup problem, not a faulty model
+            audit.record(f"agent-{settings.NODE_SITE_ID}", "model_verification_unavailable", entry["version_id"],
+                         role="SITE_AGENT", hospital_id=settings.NODE_SITE_ID, reason=str(exc))
+            notes.append(f"The active {task} model could not be verified on this node (federation key unavailable); "
+                         "no result is given until the administrator restores the key.")
+            continue
         except RegistryError as exc:  # the active artefact is missing, revoked or fails its integrity check
             from backend.services.consortium_service import consortium
 

@@ -97,8 +97,13 @@ def test_tampered_artefact_is_refused(registry_with_model, tmp_path):
         open(path, "wb").write(original)
     # A node that trusts a different federation public key refuses the artefact.
     other_key = ModelRegistry(registry.root, keys=FederationKeys(str(tmp_path / "other-federation")))
-    with pytest.raises(IntegrityError, match="signature"):
+    with pytest.raises(IntegrityError, match="federation key"):
         other_key.load(version)
+    # A signature made with another key but labelled with the federation's key id fails the check itself.
+    forger = FederationKeys(str(tmp_path / "forger"))
+    forged = {**entry, "signature_ed25519": forger.sign(entry["sha256"].encode())}
+    with pytest.raises(IntegrityError, match="signature check failed"):
+        registry.verify(forged)
 
 
 def test_artefact_holds_no_patient_data(registry_with_model, site_records):
