@@ -272,6 +272,54 @@ went from 17 % to 62 %).
 The education fairness gap cannot be judged on ADNI: participants are highly educated and the
 "< 12 years" band holds about one converter per test split.
 
+### MRI image model (ADNI + OASIS-2 raw scans, research scripts)
+
+A separate, non-federated experiment: can CN / MCI / AD be read from the raw MRI scans alone?
+Data: an ADNI raw DICOM download (2,338 series of every sequence type, 497 visits, 144 patients;
+labels from DXSUM, nearest exam date) and OASIS-2 (1,367 T1 scans, 373 visits, 150 patients;
+CDR 0 -> CN, 0.5 -> MCI, >= 1 -> AD). Patients are split once: 20 % per dataset held out
+(58 patients, 168 visits), the rest used with 4-fold patient-level cross-validation.
+
+Pipeline (`scripts/train_adni_mri.py`, `scripts/final_adni_model.py`; run in WSL with CUDA torch,
+SimpleITK and FastSurfer):
+
+1. `prep` / `prep_oasis`: stream the zips / tar.gz files (never extracted), rebuild each series as
+   a 3D volume in patient orientation, fit to an 80^3 cube, normalise intensity. Phase images are
+   skipped in favour of magnitude where both exist; OASIS headers carry no usable orientation,
+   so the axis order was chosen by registration score over all 16 options.
+2. `register`: affine registration (Mattes mutual information, so FLAIR / T2 / field maps align
+   too) to a study template built from the registered T1 scans; brain mask and ~100 regions from
+   one FastSurfer run on the template.
+3. Region features: mean intensity, dark (CSF) fraction, bright fraction and spread in the
+   regions Alzheimer's disease affects first (hippocampus, amygdala, ventricles, entorhinal,
+   parahippocampal and temporal cortex), z-scored within sequence family, averaged per visit.
+4. Logistic regression per visit. If the ADNI tables zip is present, its FreeSurfer 7 volumes
+   (UCSFFSX7) are stacked on top with gradient boosting.
+
+Held-out patients (image model; `experiments/adni_mri/FINAL_TEST_REPORT.md`):
+
+| Held-out patients | Accuracy | Balanced accuracy | CN vs AD accuracy (AUC) |
+|---|---|---|---|
+| All (58 patients, 168 visits) | 0.446 | 0.463 | 0.696 (0.72) |
+| ADNI (28 patients, 100 visits) | 0.370 | 0.407 | 0.652 (0.68) |
+| OASIS (30 patients, 68 visits) | 0.559 | 0.547 | 0.761 (0.80) |
+
+What was tried, on the development patients only:
+
+* A 3D CNN on raw volumes and then on registered volumes stayed at chance (balanced accuracy
+  0.37-0.40); it could not fit even 200 registered brains, which look alike once aligned. A
+  single dark-voxel fraction already beat it (0.415), so the CNN was dropped for region features.
+* Adding ADNI FreeSurfer 7 volumes raised ADNI cross-validation to 0.55 balanced accuracy, but
+  held-out ADNI patients reached only 0.36.
+* Adding OASIS did not help ADNI (cross-validated balanced accuracy 0.463 trained on ADNI alone,
+  0.452 with OASIS added) but helped OASIS a lot (0.367 -> 0.481): a model trained on one study's
+  scanners transfers poorly to another, which is the case for training at each site.
+
+The images separate CN from AD reasonably; MCI is the weak class (structural change in MCI is
+small, and 294 patients are few). Not usable for diagnosis. `scripts/train_kaggle_mri.py` is an
+older 2D-slice classifier for the Kaggle 4-class Alzheimer set, which splits by near-duplicate
+group because that set is balanced by augmented copies.
+
 ## 8. Explainable AI workflow
 
 For an assessment (`clinical_service.run_assessment`):
@@ -535,13 +583,18 @@ The tests of the earlier research track's modules also still pass.
   created by script, and there is no account management screen.
 * Open security issues are tracked in `docs/security/REGISTER.md` (`python -m scripts.security_check`).
 * No FedNova, no secure aggregation.
+* The MRI image model (section 7) is a standalone experiment, not part of the federation: affine
+  registration at about 3 mm, 294 patients, and OASIS left-right orientation is ambiguous. Its
+  3-class accuracy on held-out patients is 0.45; MCI is mostly missed.
 
 ## 17. Future work
 
 In PRD order:
 
-1. External validation on a second cohort (OASIS, or NACC). (Change-over-time features and a
-   time-to-conversion model were tested on ADNI and gave no gain; see section 7.)
+1. External validation of the tabular model on a second cohort (OASIS, or NACC). (Change-over-time
+   features and a time-to-conversion model were tested on ADNI and gave no gain; see section 7.)
+   The MRI image model already combines ADNI and OASIS-2 scans; next for it: full-resolution
+   FastSurfer per T1 scan, and training it federated, one node per study.
 2. Separate processes per site with Flower transport and per-site PostgreSQL (phases 0 and 5).
 3. FedNova step normalisation, since the sites take 22, 16 and 7 local steps per epoch.
 4. A packet-capture "nothing leaks" demonstration over a real network (phase 6).
@@ -587,7 +640,8 @@ FedXAI/
 ├── docs/                          ARCHITECTURE.md, PROJECT_REPORT.md (+ PDF), REQUIREMENTS.md, SRS_GAP_ANALYSIS.md
 │   └── security/                  security register (REGISTER.md + PDF); check with python -m scripts.security_check
 ├── scripts/                       command-line tools: compare_aggregation, tune_dp, explain_global, build_adni_cohort,
-│                                  create_user, ui_smoke_test, generate_pdf, verify_setup + legacy scripts
+│                                  create_user, ui_smoke_test, generate_pdf, verify_setup + legacy scripts;
+│                                  MRI image model: train_adni_mri, final_adni_model, train_kaggle_mri, xlsx_to_csv
 ├── tests/                         pytest suite
 └── experiments/, logs/            generated outputs (git-ignored)
 ```
