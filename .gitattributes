@@ -1,0 +1,6 @@
+# binary files: never touch line endings
+*.pdf binary
+*.npy binary
+*.npz binary
+*.pt binary
+*.mgz binary
