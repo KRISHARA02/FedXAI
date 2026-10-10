@@ -5,7 +5,8 @@ prep:       streams Collected_Images_MRI_*.zip (never extracted). EVERY series (
             the DXSUM diagnosis nearest the scan date. Windows venv (pydicom).
 register:   affine registration of every volume to a study template (WSL, SimpleITK). The brain mask and region
             atlas come from one FastSurfer run on the template (brain_mask.npy, template_atlas.npy).
-prep_oasis: streams OAS2_RAW_PART*.tar.gz, labels from CDR, registers to the same template (WSL).
+prep_oasis: streams OASIS-2 (--release 2, OAS2_RAW_PART*) or OASIS-1 (--release 1, cross-sectional discs) T1
+            scans, labels from CDR (WSL); then run register.
 cv:         patients are split once per dataset: TEST_FRAC held out untouched, the rest go to patient-level
             k-fold CV; writes predictions + an error breakdown. --model feat (region features) or cnn.
 test:       trains on all dev patients, scores the held-out test patients once.
@@ -21,6 +22,7 @@ The final model (image features per visit, + FreeSurfer if available) is scripts
 import argparse
 import csv
 import io
+import re
 import json
 import zipfile
 from collections import defaultdict
@@ -32,7 +34,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT.parent / "Dataset" / "ADNI"
-EXP = ROOT / "experiments" / "adni_mri"
+EXP = ROOT / "experiments" / "adni_mri"  # scan caches + reports (git-ignored: study data)
+MODEL_DIR = ROOT / "models" / "mri"  # template, brain mask, atlas, trained model (in git)
 SIZE, TEST_FRAC, FOLDS = 80, 0.2, 4
 CLASSES = ["CN", "MCI", "AD"]  # DXSUM DIAGNOSIS 1/2/3
 FAMILIES = ["T1", "FLAIR", "T2STAR", "T2PD", "FIELDMAP", "HIPPO", "LOCALIZER", "OTHER"]
@@ -70,12 +73,12 @@ def all_series():
 
 
 def to_volume(job):
-    """Any DICOM series -> (SIZE^3 float16, meta). Largest same-geometry stack, one image per slice position."""
+    """Any DICOM series -> (SIZE^3 float16, meta). Largest same-geometry stack, one image per slice position.
+    job = (zip path, member names) or (None, file paths on disk)."""
     import pydicom
-    from scipy.ndimage import zoom
     zp, files = job
-    z = zipfile.ZipFile(zp)
-    ds = [pydicom.dcmread(io.BytesIO(z.read(f))) for f in files]
+    read = zipfile.ZipFile(zp).read if zp else (lambda f: Path(f).read_bytes())
+    ds = [pydicom.dcmread(io.BytesIO(read(f)), force=True) for f in files]
     ds = [d for d in ds if "PixelData" in d]
     mag = [d for d in ds if not {"P", "PHASE", "PHA"} & set(map(str, d.get("ImageType", [])))]
     ds = mag or ds  # field maps / multi-echo GRE: magnitude, not phase
@@ -183,48 +186,69 @@ def _oasis_volume(args):
     return fit_cube(np.ascontiguousarray(v), np.array(im.header.get_zooms()[:3])[list(OASIS_PERM)])
 
 
-def prep_oasis():
+OASIS = {  # release -> (archives, demographics csv made by scripts/xlsx_to_csv.py, cache suffix, source name)
+    "2": ("OAS2_RAW_PART*.tar.gz", "oasis_demographics.csv", "_oasis", "OASIS"),
+    "1": ("oasis_cross-sectional_disc*.tar.gz", "oasis1_demographics.csv", "_oasis1", "OASIS1"),
+}
+
+
+def oasis_labels(release):
+    """{MRI ID: (subject, visit no., CDR)}; OASIS-1 rescans (MR2) take the CDR of the same person's MR1."""
+    rows = list(csv.DictReader(open(ROOT / "experiments" / OASIS[release][1])))
+    if release == "2":
+        return {r["MRI ID"]: (r["Subject ID"], int(r["Visit"]), r["CDR"]) for r in rows}
+    out = {r["ID"]: (r["ID"][:9], 1, r["CDR"]) for r in rows}
+    for mri, (s, _, cdr) in list(out.items()):
+        out.setdefault(f"{s}_MR2", (s, 2, cdr))
+    return out
+
+
+def prep_oasis(release="2"):
+    """Stream one OASIS release (T1 raw Analyze scans, both releases use the same scanner protocol + orientation)
+    into x<suffix>.npy / meta<suffix>.csv. Scans without a CDR (OASIS-1 young controls) are skipped: no label."""
     import tarfile
-    demo = {r["MRI ID"]: r for r in csv.DictReader(open(ROOT / "experiments" / "oasis_demographics.csv"))}
+    pattern, _, suffix, source = OASIS[release]
+    lab = oasis_labels(release)
     by_subj = defaultdict(list)
-    for r in demo.values():
-        by_subj[r["Subject ID"]].append((int(r["Visit"]), float(r["CDR"])))
+    for s, v, c in lab.values():
+        if c != "":
+            by_subj[s].append((v, float(c)))
     rows, futs = [], []
     with ProcessPoolExecutor(10) as ex:
-        for part in sorted((ROOT.parent / "Dataset").glob("OAS2_RAW_PART*.tar.gz")):
+        for part in sorted((ROOT.parent / "Dataset").glob(pattern), key=lambda p: int(re.findall(r"\d+", p.name)[-1])):
             tf, pending = tarfile.open(part, "r|gz"), {}  # streamed: never extracted to disk
             for m in tf:
-                if not m.isfile() or "/RAW/mpr-" not in m.name:
+                if not m.isfile() or "/RAW/" not in m.name or "mpr-" not in m.name or not m.name.endswith((".hdr", ".img")):
                     continue
                 key, ext = m.name.rsplit(".", 1)  # .../OAS2_0001_MR1/RAW/mpr-1.nifti , hdr|img
                 pending.setdefault(key, {})[ext] = tf.extractfile(m).read()
                 if len(pending[key]) < 2:
                     continue
                 pair = pending.pop(key)
-                mri = key.split("/")[-3]; r = demo.get(mri)
-                if r is None or r["CDR"] == "":
+                mri = key.split("/")[-3]
+                if mri not in lab or lab[mri][2] == "":
                     continue
+                subj, visit, cdr = lab[mri][0], lab[mri][1], float(lab[mri][2])
                 while sum(not f.done() for f in futs) > 20:  # bound memory: each pair is ~33 MB
                     futs[[not f.done() for f in futs].index(True)].result()
                 futs.append(ex.submit(_oasis_volume, (pair["hdr"], pair["img"])))
-                visit, cdr = int(r["Visit"]), float(r["CDR"])
-                rows.append({"subject": r["Subject ID"], "date": mri, "series": key.split("/")[-1].split(".")[0],
-                             "series_id": f"{mri}_{key.split('/')[-1].split('.')[0]}", "family": "T1", "ok": True,
-                             "label": CDR_TO_CLASS[cdr], "label_gap_days": 0,
-                             "converts_later": any(v > visit and c > cdr for v, c in by_subj[r["Subject ID"]]),
+                series = re.search(r"mpr-\d+", key).group()
+                rows.append({"subject": subj, "date": mri, "series": series, "series_id": f"{mri}_{series}",
+                             "family": "T1", "ok": True, "label": CDR_TO_CLASS[cdr], "label_gap_days": 0,
+                             "converts_later": any(v > visit and c > cdr for v, c in by_subj[subj]),
                              "manufacturer": "SIEMENS", "tesla": 1.5, "files": 1, "slices": 128})
                 if len(rows) % 100 == 0:
                     print(f"  {part.name}: {len(rows)} scans", flush=True)
         x = np.stack([f.result() for f in futs])
-    np.save(EXP / "x_oasis.npy", x)
-    with open(EXP / "meta_oasis.csv", "w", newline="") as f:
+    np.save(EXP / f"x{suffix}.npy", x)
+    with open(EXP / f"meta{suffix}.csv", "w", newline="") as f:
         w = csv.DictWriter(f, ["i"] + list(rows[0])); w.writeheader()
         w.writerows({"i": i, **r} for i, r in enumerate(rows))
-    print(f"OASIS: {len(rows)} scans, {len({r['subject'] for r in rows})} patients, "
+    print(f"{source}: {len(rows)} scans, {len({r['subject'] for r in rows})} patients, "
           f"{len({r['date'] for r in rows})} visits, classes {np.bincount([r['label'] for r in rows], minlength=3)}")
-    xr, metric = register_all(np.load(EXP / "template.npy"), x, EXP / "xr_oasis.npy")
-    np.save(EXP / "reg_metric_oasis.npy", metric)
-    print(f"registered; MI median {np.median(metric):.3f}, failed {(metric == 0).sum()}")
+
+
+# ---------------------------------------------------------------- registration (WSL, SimpleITK)
 # Unaligned whole-head volumes left the CNN at chance (cv_v1). Every series is affinely registered (Mattes mutual
 # information, so FLAIR/T2/etc. align to a T1 target too) to a study template, then masked + cropped to the brain.
 REF_INDEX = 63  # row in meta.csv: a clean CN GE 1.5T MP-RAGE, pass-1 registration target
@@ -244,7 +268,10 @@ def _register(args):
     tx.SetScale(float((fg(vol) / fg(fixed_arr)) ** (1 / 3)))  # head-size guess; moments init has no scale
     reg = sitk.ImageRegistrationMethod()
     reg.SetMetricAsMattesMutualInformation(32)
-    reg.SetMetricSamplingStrategy(reg.RANDOM); reg.SetMetricSamplingPercentage(0.2, 0)
+    # fixed seed + one thread: the same scan always registers the same way (seed 0 = wall clock in SimpleITK,
+    # which made predictions on the same scan differ between runs)
+    sitk.ProcessObject_SetGlobalDefaultNumberOfThreads(1)
+    reg.SetMetricSamplingStrategy(reg.RANDOM); reg.SetMetricSamplingPercentage(0.2, 12345)
     reg.SetInterpolator(sitk.sitkLinear)
     reg.SetOptimizerAsRegularStepGradientDescent(1.0, 1e-4, 200)
     reg.SetOptimizerScalesFromPhysicalShift()
@@ -279,14 +306,18 @@ def register():
     with open(EXP / "meta.csv") as f:
         meta = list(csv.DictReader(f))
     x = np.load(EXP / "x.npy", mmap_mode="r")
-    if not (EXP / "template.npy").exists():
+    if not (MODEL_DIR / "template.npy").exists():
         t1 = [i for i, m in enumerate(meta) if m["family"] == "T1"]
         r1, _ = register_all(x[REF_INDEX].astype(np.float32), x[t1], EXP / "tmp_t1.npy")
-        np.save(EXP / "template.npy", np.mean(r1, 0, dtype=np.float32))
+        np.save(MODEL_DIR / "template.npy", np.mean(r1, 0, dtype=np.float32))
         del r1
         (EXP / "tmp_t1.npy").unlink()
-    xr, metric = register_all(np.load(EXP / "template.npy"), x, EXP / "xr.npy")
-    np.save(EXP / "reg_metric.npy", metric)
+    template = np.load(MODEL_DIR / "template.npy")
+    for suffix in ["", "_oasis", "_oasis1"]:
+        if (EXP / f"x{suffix}.npy").exists():
+            xr, metric = register_all(template, np.load(EXP / f"x{suffix}.npy", mmap_mode="r"), EXP / f"xr{suffix}.npy")
+            np.save(EXP / f"reg_metric{suffix}.npy", metric)
+            print(f"x{suffix}: MI median {np.median(metric):.3f}, failed {(metric == 0).sum()}", flush=True)
     print(f"done; MI metric median {np.median(metric):.3f}, failed {(metric == 0).sum()}")
 
 
@@ -298,18 +329,20 @@ def load():
     for m in meta:
         m["source"] = "ADNI"
     if (EXP / "xr.npy").exists():  # registered to template, masked + cropped to the brain
-        mask = np.load(EXP / "brain_mask.npy")
+        mask = np.load(MODEL_DIR / "brain_mask.npy")
         box = tuple(slice(max(a.min() - 2, 0), a.max() + 3) for a in np.nonzero(mask))
         crop = lambda p: (np.load(p, mmap_mode="r")[(slice(None),) + box] * mask[box]).astype(np.float16)
         x, reg = crop(EXP / "xr.npy"), np.load(EXP / "reg_metric.npy")
-        if (EXP / "xr_oasis.npy").exists():  # OASIS-2 patients appended after ADNI
-            with open(EXP / "meta_oasis.csv") as f:
+        for _, _, suffix, source in OASIS.values():  # OASIS-2, OASIS-1 patients appended after ADNI
+            if not (EXP / f"xr{suffix}.npy").exists():
+                continue
+            with open(EXP / f"meta{suffix}.csv") as f:
                 mo = list(csv.DictReader(f))
             for m in mo:
-                m["source"] = "OASIS"; m["i"] = str(int(m["i"]) + len(meta))
+                m["source"] = source; m["i"] = str(int(m["i"]) + len(meta))
             meta += mo
-            x = np.concatenate([x, crop(EXP / "xr_oasis.npy")])
-            reg = np.concatenate([reg, np.load(EXP / "reg_metric_oasis.npy")])
+            x = np.concatenate([x, crop(EXP / f"xr{suffix}.npy")])
+            reg = np.concatenate([reg, np.load(EXP / f"reg_metric{suffix}.npy")])
         for m, r in zip(meta, reg):  # Mattes MI is negative; closer to 0 = worse alignment
             m["registration"] = "failed" if r == 0 else "good" if r < -0.6 else "fair" if r < -0.4 else "poor"
     else:
@@ -321,7 +354,7 @@ def load():
 def split(meta, use):
     """Per source, so adding OASIS leaves the ADNI test patients exactly as before."""
     test, fold = set(), {}
-    for src in ("ADNI", "OASIS"):
+    for src in ("ADNI", "OASIS", "OASIS1"):
         subs = sorted({m["subject"] for m, u in zip(meta, use) if u and m.get("source", "ADNI") == src})
         rng = np.random.default_rng(0)
         rng.shuffle(subs)
@@ -457,9 +490,9 @@ def report(meta, idx, prob, name):
 # beat it. So: FastSurfer atlas of the study template -> per-region intensity stats for every registered series.
 
 def region_features(x):
-    mask = np.load(EXP / "brain_mask.npy")
+    mask = np.load(MODEL_DIR / "brain_mask.npy")
     box = tuple(slice(max(a.min() - 2, 0), a.max() + 3) for a in np.nonzero(mask))
-    atlas = np.load(EXP / "template_atlas.npy")[box].ravel()
+    atlas = np.load(MODEL_DIR / "template_atlas.npy")[box].ravel()
     flat = x.reshape(len(x), -1)
     cols, names = [], []
     for lab in np.unique(atlas):
@@ -542,6 +575,7 @@ if __name__ == "__main__":
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--tag", default="v1")
     ap.add_argument("--model", choices=["cnn", "feat"], default="feat")
+    ap.add_argument("--release", choices=["1", "2"], default="2", help="OASIS release for prep_oasis")
     a = ap.parse_args()
-    {"prep": prep, "register": register, "prep_oasis": prep_oasis, "cv": lambda: cv(a.epochs, a.tag, a.model),
+    {"prep": prep, "register": register, "prep_oasis": lambda: prep_oasis(a.release), "cv": lambda: cv(a.epochs, a.tag, a.model),
      "test": lambda: test_run(a.epochs, a.tag, a.model)}[a.cmd]()

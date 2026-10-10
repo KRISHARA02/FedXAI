@@ -1,0 +1,60 @@
+10240 images, classes ['Mild Impairment', 'Moderate Impairment', 'No Impairment', 'Very Mild Impairment']; split by near-duplicate group: train 7164, val 1360, test 1716 (18s to load and group)
+ep  1 loss 1.3244 val_acc 0.4588 val_macroF1 0.4038 (19s)
+ep  2 loss 1.1163 val_acc 0.4618 val_macroF1 0.4643 (18s)
+ep  3 loss 0.7340 val_acc 0.6706 val_macroF1 0.6762 (15s)
+ep  4 loss 0.6400 val_acc 0.5081 val_macroF1 0.4665 (13s)
+ep  5 loss 0.5857 val_acc 0.3890 val_macroF1 0.3042 (12s)
+ep  6 loss 0.5386 val_acc 0.4985 val_macroF1 0.3361 (17s)
+ep  7 loss 0.5006 val_acc 0.6206 val_macroF1 0.5635 (12s)
+ep  8 loss 0.4810 val_acc 0.6338 val_macroF1 0.5871 (11s)
+ep  9 loss 0.4554 val_acc 0.5926 val_macroF1 0.5316 (26s)
+ep 10 loss 0.4359 val_acc 0.2419 val_macroF1 0.0974 (402s)
+ep 11 loss 0.4191 val_acc 0.3625 val_macroF1 0.2473 (19s)
+ep 12 loss 0.3970 val_acc 0.5206 val_macroF1 0.3853 (24s)
+ep 13 loss 0.3821 val_acc 0.2419 val_macroF1 0.0974 (20s)
+ep 14 loss 0.3743 val_acc 0.6110 val_macroF1 0.5499 (942s)
+ep 15 loss 0.3470 val_acc 0.5331 val_macroF1 0.3990 (19s)
+ep 16 loss 0.3246 val_acc 0.5463 val_macroF1 0.4114 (35s)
+ep 17 loss 0.3093 val_acc 0.5743 val_macroF1 0.5248 (124s)
+ep 18 loss 0.2978 val_acc 0.5309 val_macroF1 0.4909 (123s)
+ep 19 loss 0.2789 val_acc 0.6654 val_macroF1 0.5820 (139s)
+ep 20 loss 0.2527 val_acc 0.6574 val_macroF1 0.6198 (159s)
+ep 21 loss 0.2449 val_acc 0.4485 val_macroF1 0.3971 (202s)
+ep 22 loss 0.2324 val_acc 0.6154 val_macroF1 0.5659 (123s)
+ep 23 loss 0.2124 val_acc 0.6449 val_macroF1 0.6043 (107s)
+ep 24 loss 0.1923 val_acc 0.3140 val_macroF1 0.1746 (82s)
+ep 25 loss 0.1640 val_acc 0.3647 val_macroF1 0.2537 (54s)
+ep 26 loss 0.1717 val_acc 0.7066 val_macroF1 0.7091 (65s)
+ep 27 loss 0.1560 val_acc 0.8037 val_macroF1 0.8169 (90s)
+ep 28 loss 0.1301 val_acc 0.4801 val_macroF1 0.4675 (204s)
+ep 29 loss 0.1163 val_acc 0.7191 val_macroF1 0.7167 (185s)
+ep 30 loss 0.1148 val_acc 0.3831 val_macroF1 0.3084 (174s)
+ep 31 loss 0.0933 val_acc 0.7221 val_macroF1 0.7224 (51s)
+ep 32 loss 0.0842 val_acc 0.7272 val_macroF1 0.7332 (57s)
+ep 33 loss 0.0760 val_acc 0.7897 val_macroF1 0.8011 (58s)
+ep 34 loss 0.0682 val_acc 0.7824 val_macroF1 0.7938 (66s)
+ep 35 loss 0.0659 val_acc 0.7787 val_macroF1 0.7947 (58s)
+ep 36 loss 0.0648 val_acc 0.7882 val_macroF1 0.7987 (27s)
+ep 37 loss 0.0594 val_acc 0.7926 val_macroF1 0.8067 (95s)
+ep 38 loss 0.0570 val_acc 0.7860 val_macroF1 0.8002 (81s)
+ep 39 loss 0.0540 val_acc 0.7831 val_macroF1 0.7973 (15s)
+ep 40 loss 0.0537 val_acc 0.7846 val_macroF1 0.7996 (7s)
+
+best val macro-F1 0.8169; held-out TEST (1716 images):
+                      precision    recall  f1-score   support
+
+     Mild Impairment     0.9270    0.8363    0.8793       501
+ Moderate Impairment     1.0000    0.9863    0.9931       439
+       No Impairment     0.7002    0.8163    0.7538       392
+Very Mild Impairment     0.6845    0.6667    0.6755       384
+
+            accuracy                         0.8322      1716
+           macro avg     0.8279    0.8264    0.8254      1716
+        weighted avg     0.8396    0.8322    0.8341      1716
+
+confusion matrix (rows=true):
+ [[419   0  31  51]
+ [  1 433   1   4]
+ [  9   0 320  63]
+ [ 23   0 105 256]]
+saved -> /mnt/r/Business/FedXai/FedXAI/experiments/kaggle4_mri/model.pt

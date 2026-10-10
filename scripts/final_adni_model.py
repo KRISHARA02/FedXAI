@@ -1,4 +1,4 @@
-"""Final CN / MCI / AD model on ADNI + OASIS-2 MRI.
+"""Final CN / MCI / AD model on ADNI + OASIS-2 + OASIS-1 MRI.
 
 Every series -> registered to the study template -> atlas-region features (key Alzheimer regions), z-scored within
 sequence family -> mean per scan session -> logistic regression. If the ADNI Tables zip is present, its FreeSurfer
@@ -34,6 +34,8 @@ KEY = {17, 53, 18, 54, 4, 43, 5, 44, 14, 15, 1006, 2006, 1016, 2016, 1009, 2009,
 IMG_P = ["img_CN", "img_MCI", "img_AD"]
 TABLES = t.DATA / "Tables_05Oct2026.zip"
 C = t.CLASSES
+SOURCES = ["ADNI", "OASIS", "OASIS1"]
+NAME = {"ADNI": "ADNI", "OASIS": "OASIS-2", "OASIS1": "OASIS-1"}
 
 
 def image_lr():
@@ -86,6 +88,59 @@ def sessions_table():
     return ses, img_cols, fs_cols, stats, names, kc
 
 
+def export_image_model(img, img_cols, stats, region_names, kc):
+    """Plain arrays (no pickle: safe to load from a repo, no scikit-learn version lock) -> models/mri/."""
+    imp, sc, lr = img.named_steps["simpleimputer"], img.named_steps["standardscaler"], img.named_steps["logisticregression"]
+    nf = len(t.FAMILIES)
+    mu = np.full((nf, len(kc)), np.nan); sd = np.full((nf, len(kc)), np.nan)
+    for f, (m, s) in stats.items():
+        mu[f], sd[f] = m, s
+    np.savez(t.MODEL_DIR / "image_model.npz", columns=np.array(img_cols), impute=imp.statistics_, mean=sc.mean_,
+             scale=sc.scale_, coef=lr.coef_, intercept=lr.intercept_, classes=np.array(C),
+             families=np.array(t.FAMILIES), region_names=np.array(region_names), region_cols=np.array(kc),
+             family_mean=mu, family_sd=sd)
+
+
+def write_summary_report(results, sources, dev, te, kind):
+    """docs/reports/MRI_Model_Accuracy_Report.md: method + aggregate results only (no patient rows, IDs or dates:
+    those stay in the git-ignored experiments/ report). PDF: python scripts/generate_pdf.py <md> <pdf>."""
+    from datetime import date
+    n = lambda d, s: f"{d[d.source == s].subject.nunique()} patients / {len(d[d.source == s])} visits"
+    lines = [
+        "# FedXAI MRI image model: accuracy report", "",
+        f"Generated {date.today().isoformat()} by `scripts/final_adni_model.py`. Research prototype, not for diagnosis.", "",
+        "## What the model does", "",
+        "Predicts CN (cognitively normal), MCI (mild cognitive impairment) or AD (Alzheimer's dementia) for one "
+        "patient visit from its MRI scans alone. Every scan of the visit is rebuilt as a 3D volume, affinely "
+        "registered to a study template, skull-stripped with a FastSurfer brain mask, and measured in the brain "
+        "regions Alzheimer's disease affects first (hippocampus, amygdala, ventricles, entorhinal, parahippocampal "
+        "and temporal cortex): mean intensity, dark (CSF) fraction, bright fraction and spread. A logistic "
+        f"regression on the visit's averaged measurements gives the class probabilities. Final model: {kind}.", "",
+        "## Data", "",
+        "| Dataset | Scans | Labels | Development | Held out (test) |", "|---|---|---|---|---|",
+    ]
+    desc = {"ADNI": ("raw DICOM, every sequence type", "ADNI diagnosis nearest the scan date"),
+            "OASIS": ("T1 MPRAGE, longitudinal", "CDR 0 = CN, 0.5 = MCI, >= 1 = AD"),
+            "OASIS1": ("T1 MPRAGE, cross-sectional (+ rescans)", "CDR 0 = CN, 0.5 = MCI, >= 1 = AD; no-CDR young controls excluded")}
+    for s in sources:
+        lines.append(f"| {NAME[s]} | {desc[s][0]} | {desc[s][1]} | {n(dev, s)} | {n(te, s)} |")
+    lines += ["", "Patients are split once per dataset: 20 % held out and used only for the final scores below; "
+              "the rest are used with 4-fold patient-level cross-validation. A patient's visits are never split "
+              "between training and test.", "",
+              "Metrics: accuracy over visits; balanced accuracy = mean recall of the three classes (chance = 0.33); "
+              "AUC = macro one-vs-rest; \"CN vs AD\" leaves MCI visits out.", "", results.split("\n", 1)[1].strip(), "",
+              "## Limitations", "",
+              "- MCI is the weak class: its structural changes are small, and OASIS CDR 0.5 mixes MCI with very mild "
+              "Alzheimer's dementia.",
+              "- Registration is affine at about 3 mm per voxel; full-resolution segmentation per scan would measure "
+              "the hippocampus better.",
+              "- Each dataset comes from its own scanners; a model transfers poorly to a site it has not seen "
+              "(see the cross-validation table), which is the case for federated training at each hospital.",
+              "- OASIS left-right orientation is ambiguous (its headers carry none).", ""]
+    out_dir = t.ROOT / "docs" / "reports"; out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "MRI_Model_Accuracy_Report.md").write_text("\n".join(lines), encoding="utf-8")
+
+
 def scores(yy, pp, prob=None):
     s = f"accuracy {np.mean(pp == yy):.3f}, balanced accuracy {balanced_accuracy_score(yy, pp):.3f}"
     if prob is not None and len(np.unique(yy)) == 3:
@@ -101,24 +156,27 @@ def scores(yy, pp, prob=None):
 def main():
     ses, img_cols, fs_cols, stats, names, kc = sessions_table()
     dev, te, unl = (ses[ses.split == s].copy() for s in ("dev", "test", "unlabelled"))
-    out = ["# CN / MCI / AD model (ADNI + OASIS-2): results\n"]
-    for src, d in [("ADNI", dev[dev.source == "ADNI"]), ("OASIS", dev[dev.source == "OASIS"])]:
-        out.append(f"- development: {src} {d.subject.nunique()} patients, {len(d)} sessions, {int(d.n_series.sum())} series")
+    sources = [s for s in SOURCES if (ses.source == s).any()]
+    out = [f"# CN / MCI / AD model ({' + '.join(NAME[s] for s in sources)}): results\n"]
+    for src in sources:
+        d = dev[dev.source == src]
+        out.append(f"- development: {NAME[src]} {d.subject.nunique()} patients, {len(d)} visits, {int(d.n_series.sum())} scans")
 
-    # 1. cross-validation: does adding OASIS help?
-    out.append("\n## Cross-validation on development patients (session level, image model)\n")
+    # 1. cross-validation: each dataset alone vs all together, scored per dataset
+    out.append("\n## Cross-validation on development patients (per visit, image model)\n")
     out.append("| trained on | scored on | result |\n|---|---|---|")
     P_comb = np.zeros((len(dev), 3))
-    for train_src in (["ADNI"], ["ADNI", "OASIS"]):
-        P = np.zeros((len(dev), 3))
+    for train_src in [[s] for s in sources] + ([sources] if len(sources) > 1 else []):
+        P = np.full((len(dev), 3), np.nan)
         for k in range(t.FOLDS):
             tr = ((dev.fold != k) & dev.source.isin(train_src)).values; va = (dev.fold == k).values
             P[va] = image_lr().fit(dev.loc[tr, img_cols].values, dev.y.values[tr]).predict_proba(dev.loc[va, img_cols].values)
-        if len(train_src) == 2:
+        if train_src == sources:
             P_comb = P
-        for src in ("ADNI", "OASIS"):
+        for src in sources:
             m = (dev.source == src).values
-            out.append(f"| {' + '.join(train_src)} | {src} | {scores(dev.y.values[m], P[m].argmax(1), P[m])} |")
+            out.append(f"| {' + '.join(NAME[s] for s in train_src)} | {NAME[src]} | "
+                       f"{scores(dev.y.values[m], P[m].argmax(1), P[m])} |")
 
     # 2. final model on all development patients
     img = image_lr().fit(dev[img_cols].values, dev.y.values)
@@ -136,8 +194,7 @@ def main():
     pt = predict(te); te["pred"] = pt.argmax(1); te[["p_CN", "p_MCI", "p_AD"]] = pt.round(3)
 
     out.append(f"\n## Held-out patients (never used for training or choices): {kind}\n")
-    for src, m in [("ALL", np.ones(len(te), bool)), ("ADNI", (te.source == "ADNI").values),
-                   ("OASIS", (te.source == "OASIS").values)]:
+    for src, m in [("All datasets", np.ones(len(te), bool))] + [(NAME[s], (te.source == s).values) for s in sources]:
         if m.any():
             yy, pp = te.y.values[m], te.pred.values[m]
             out += [f"### {src}: {te.subject[m].nunique()} patients, {m.sum()} sessions\n",
@@ -151,7 +208,7 @@ def main():
     for s, g in te.groupby("subject"):
         r = int((g.y == g.pred).sum()); allright += r == len(g)
         f = lambda col: ", ".join(f"{C[k]}x{v}" for k, v in g[col].value_counts().sort_index().items())
-        out.append(f"| {s} | {g.source.iloc[0]} | {len(g)} | {f('y')} | {f('pred')} | {r}/{len(g)} |")
+        out.append(f"| {s} | {NAME[g.source.iloc[0]]} | {len(g)} | {f('y')} | {f('pred')} | {r}/{len(g)} |")
     out.append(f"\nPatients with every visit right: {allright}/{te.subject.nunique()}")
     out += ["\n## Every held-out session\n", "| patient | visit | series | true | predicted | p(CN, MCI, AD) |",
             "|---|---|---|---|---|---|"]
@@ -164,7 +221,9 @@ def main():
             for (_, r), p in zip(unl.iterrows(), predict(unl))]
     text = "\n".join(out)
     (t.EXP / "FINAL_TEST_REPORT.md").write_text(text, encoding="utf-8")
+    write_summary_report(text.split("\n## Per held-out patient")[0], sources, dev, te, kind)
     te.drop(columns=img_cols + fs_cols).to_csv(t.EXP / "final_test_sessions.csv", index=False)
+    export_image_model(img, img_cols, stats, [names[c] for c in kc], kc)
     with open(t.EXP / "final_model.pkl", "wb") as f:
         pickle.dump({"image_model": img, "model": clf, "kind": kind, "image_cols": img_cols, "fs_cols": fs_cols,
                      "family_stats": stats, "region_feature_names": [names[c] for c in kc],
