@@ -516,6 +516,124 @@ def fit_predict_feat(F, y, fam, tr, te):
     return clf.predict_proba(X[te]), clf
 
 
+# ---------------------------------------------------------------- pretrained 3D ResNet + tabular branch (v4)
+# One network: MedicalNet ResNet-10 (Med3D, pretrained on 23 medical segmentation sets, models/pretrained/) on the
+# registered brain + an MLP on age, sex and the region features. ADNI age/sex need the Tables zip; until it is
+# present those rows carry a "missing" flag.
+PRETRAINED = ROOT / "models" / "pretrained" / "resnet_10_23dataset.pth"
+
+
+def demographics(meta):
+    """(n, 3) float32: age (years, NaN if unknown), sex (1 = female), missing flag."""
+    lut = {}
+    for fn, key in [("oasis_demographics.csv", "MRI ID"), ("oasis1_demographics.csv", "ID")]:
+        p = ROOT / "experiments" / fn
+        if p.exists():
+            lut.update({r[key]: r for r in csv.DictReader(open(p))})
+    out = np.full((len(meta), 3), np.nan, np.float32)
+    for i, m in enumerate(meta):
+        r = lut.get(m["date"]) or lut.get(m["date"].replace("_MR2", "_MR1"))  # OASIS-1 rescans: MR1 row
+        if r and r.get("Age"):
+            out[i] = float(r["Age"]), float(r["M/F"] == "F"), 0
+        else:
+            out[i, 2] = 1
+    return out
+
+
+def tabular(x, meta, fam):
+    F = region_features(x)[0]
+    return np.column_stack([F, demographics(meta), np.eye(len(FAMILIES))[fam]]).astype(np.float32)
+
+
+def make_resnet(n_tab):
+    import torch
+    import torch.nn as nn
+
+    class Basic(nn.Module):
+        def __init__(self, i, o, stride=1, dil=1):
+            super().__init__()
+            self.conv1 = nn.Conv3d(i, o, 3, stride, dil, dil, bias=False); self.bn1 = nn.BatchNorm3d(o)
+            self.conv2 = nn.Conv3d(o, o, 3, 1, dil, dil, bias=False); self.bn2 = nn.BatchNorm3d(o)
+            self.downsample = (nn.Sequential(nn.Conv3d(i, o, 1, stride, bias=False), nn.BatchNorm3d(o))
+                               if stride != 1 or i != o else None)
+
+        def forward(self, v):
+            r = v if self.downsample is None else self.downsample(v)
+            return torch.relu(self.bn2(self.conv2(torch.relu(self.bn1(self.conv1(v))))) + r)
+
+    class Net(nn.Module):  # MedicalNet resnet10 layout (layer3/4 dilated, stride 8), so its weights load by name
+        def __init__(self):
+            super().__init__()
+            self.conv1 = nn.Conv3d(1, 64, 7, 2, 3, bias=False); self.bn1 = nn.BatchNorm3d(64)
+            self.maxpool = nn.MaxPool3d(3, 2, 1)
+            self.layer1 = nn.Sequential(Basic(64, 64)); self.layer2 = nn.Sequential(Basic(64, 128, 2))
+            self.layer3 = nn.Sequential(Basic(128, 256, 1, 2)); self.layer4 = nn.Sequential(Basic(256, 512, 1, 4))
+            self.tab = nn.Sequential(nn.Linear(n_tab, 64), nn.ReLU(), nn.Dropout(0.3))
+            self.head = nn.Sequential(nn.Dropout(0.5), nn.Linear(512 + 64, 3))
+
+        def forward(self, v, t):
+            v = self.maxpool(torch.relu(self.bn1(self.conv1(v))))
+            v = self.layer4(self.layer3(self.layer2(self.layer1(v)))).mean((2, 3, 4))
+            return self.head(torch.cat([v, self.tab(t)], 1))
+
+    net = Net()
+    sd = torch.load(PRETRAINED, map_location="cpu", weights_only=True)["state_dict"]
+    missing, _ = net.load_state_dict({k.removeprefix("module."): w for k, w in sd.items()}, strict=False)
+    assert all(k.startswith(("tab.", "head.")) for k in missing), missing  # whole backbone must load
+    return net
+
+
+def fit_predict_resnet(x, T, y, tr, te, epochs, log=""):
+    """Pretrained backbone at lr 1e-4, new layers at 1e-3. Tabular columns standardised on tr only."""
+    import torch
+    import torch.nn as nn
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    torch.manual_seed(0); rng = np.random.default_rng(0)
+    mu, sd = np.nanmean(T[tr], 0), np.nanstd(T[tr], 0) + 1e-6
+    Tz = np.nan_to_num((T - mu) / sd).astype(np.float32)
+    model = make_resnet(T.shape[1]).to(dev)
+    new = [p for n, p in model.named_parameters() if n.startswith(("tab.", "head."))]
+    old = [p for n, p in model.named_parameters() if not n.startswith(("tab.", "head."))]
+    opt = torch.optim.AdamW([{"params": old, "lr": 1e-4}, {"params": new, "lr": 1e-3}], weight_decay=1e-2)
+    bs = 8
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, [1e-4, 1e-3], total_steps=epochs * (len(tr) // bs + 1))
+    w = torch.tensor(len(tr) / (3 * np.bincount(y[tr], minlength=3).clip(1)), dtype=torch.float32, device=dev)
+    loss_fn = nn.CrossEntropyLoss(weight=w, label_smoothing=0.1)
+    scaler = torch.amp.GradScaler()
+
+    def batches(ii, aug=False):
+        for b in range(0, len(ii), bs):
+            j = np.sort(ii[b:b + bs])
+            v = torch.from_numpy(x[j].astype(np.float32)).unsqueeze(1).to(dev)
+            nz = v > 0  # MedicalNet input convention: z-score over brain voxels
+            m = (v * nz).sum((2, 3, 4), keepdim=True) / nz.sum((2, 3, 4), keepdim=True).clamp(min=1)
+            s = (((v - m) * nz) ** 2).sum((2, 3, 4), keepdim=True) / nz.sum((2, 3, 4), keepdim=True).clamp(min=1)
+            v = (v - m) / (s.sqrt() + 1e-6) * nz
+            if aug:
+                if rng.random() < 0.5:
+                    v = v.flip(2)
+                v = torch.roll(v, tuple(int(s) for s in rng.integers(-3, 4, 3)), (2, 3, 4))
+                v = v * float(rng.uniform(0.9, 1.1))
+            yield v, torch.from_numpy(Tz[j]).to(dev), torch.from_numpy(y[j]).to(dev), j
+
+    for ep in range(epochs):
+        model.train(); tot = 0
+        for v, t, yy, _ in batches(rng.permutation(tr), aug=True):
+            opt.zero_grad()
+            with torch.autocast(dev.type, dtype=torch.float16):
+                loss = loss_fn(model(v, t), yy)
+            scaler.scale(loss).backward(); scaler.step(opt); scaler.update(); sched.step()
+            tot += loss.item() * len(yy)
+        print(f"  {log} epoch {ep + 1}/{epochs} train loss {tot / len(tr):.3f}", flush=True)
+    model.eval(); out = {}
+    with torch.no_grad(), torch.autocast(dev.type, dtype=torch.float16):
+        for v, t, _, j in batches(te):
+            p = (model(v, t).float().softmax(1) + model(v.flip(2), t).float().softmax(1)) / 2  # flip TTA
+            out.update(zip(j, p.cpu().numpy()))
+    model.tab_norm = (mu, sd)
+    return np.stack([out[i] for i in te]), model
+
+
 def cv(epochs, tag, kind="cnn"):
     x, meta, use = load()
     y = np.array([int(m["label"]) for m in meta]); fam = np.array([FAMILIES.index(m["family"]) for m in meta])
@@ -525,10 +643,12 @@ def cv(epochs, tag, kind="cnn"):
     fid = np.array([fold.get(s, -1) for s in subj])
     print(f"dev: {devmask.sum()} series / {len(fold)} patients; held-out test: {len(test)} patients (untouched)")
     F = region_features(x)[0] if kind == "feat" else None
+    T = tabular(x, meta, fam) if kind == "resnet" else None
     idx, prob = [], []
     for k in range(FOLDS):
         tr, te = np.where(devmask & (fid != k))[0], np.where(devmask & (fid == k))[0]
         p = (fit_predict_feat(F, y, fam, tr, te) if kind == "feat"
+             else fit_predict_resnet(x, T, y, tr, te, epochs, log=f"fold {k + 1}/{FOLDS}") if kind == "resnet"
              else fit_predict(x, y, fam, tr, te, epochs, log=f"fold {k + 1}/{FOLDS}"))[0]
         idx += list(te); prob += list(p)
     report(meta, idx, np.array(prob), f"cv_{tag}")
@@ -554,6 +674,12 @@ def test_run(epochs, tag, kind="cnn"):
             for i, q in zip(unl, p[len(te):])))
         return
     import torch
+    if kind == "resnet":
+        p, model = fit_predict_resnet(x, tabular(x, meta, fam), y, tr, te, epochs, log="final")
+        torch.save({"state": model.state_dict(), "tab_norm": model.tab_norm, "classes": CLASSES,
+                    "families": FAMILIES, "size": SIZE}, EXP / f"model_{tag}.pt")
+        report(meta, te, p, f"test_{tag}")
+        return
     p, model = fit_predict(x, y, fam, tr, te, epochs, log="final")
     torch.save({"state": model.state_dict(), "classes": CLASSES, "families": FAMILIES, "size": SIZE},
                EXP / f"model_{tag}.pt")
@@ -574,7 +700,7 @@ if __name__ == "__main__":
     ap.add_argument("cmd", choices=["prep", "register", "prep_oasis", "cv", "test"])
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--tag", default="v1")
-    ap.add_argument("--model", choices=["cnn", "feat"], default="feat")
+    ap.add_argument("--model", choices=["cnn", "feat", "resnet"], default="feat")
     ap.add_argument("--release", choices=["1", "2"], default="2", help="OASIS release for prep_oasis")
     a = ap.parse_args()
     {"prep": prep, "register": register, "prep_oasis": lambda: prep_oasis(a.release), "cv": lambda: cv(a.epochs, a.tag, a.model),

@@ -347,9 +347,7 @@ What was tried, on the development patients only:
   study's scanners transfers poorly to another, which is the case for training at each site.
 
 The images separate CN from AD reasonably; MCI is the weak class (structural change in MCI is
-small, and OASIS CDR 0.5 mixes MCI with very mild dementia). Not usable for diagnosis. `scripts/train_kaggle_mri.py` is an
-older 2D-slice classifier for the Kaggle 4-class Alzheimer set, which splits by near-duplicate
-group because that set is balanced by augmented copies.
+small, and OASIS CDR 0.5 mixes MCI with very mild dementia). Not usable for diagnosis.
 
 ## 8. Explainable AI workflow
 
@@ -673,8 +671,8 @@ FedXAI/
 ├── scripts/                       command-line tools: compare_aggregation, tune_dp, explain_global, build_adni_cohort,
 │                                  create_user, ui_smoke_test, generate_pdf, verify_setup + legacy scripts;
 │                                  MRI image model: train_adni_mri, final_adni_model, predict_mri, mri_* experiments,
-│                                  train_kaggle_mri, xlsx_to_csv
-├── models/mri/, models/kaggle4_mri/  trained MRI models + template, brain mask, atlas (in git)
+│                                  xlsx_to_csv
+├── models/mri/, models/pretrained/  trained MRI models + template, brain mask, atlas (in git)
 ├── tests/                         pytest suite
 └── experiments/, logs/            generated outputs (git-ignored)
 ```

@@ -47,6 +47,8 @@ export const ALGORITHM_LABELS: Record<string, string> = {
   scaffold: 'SCAFFOLD',
   fedavg: 'FedAvg',
   fedprox: 'FedProx',
+  fedprox_scaffold: 'FedProx + SCAFFOLD',
+  adaptive: 'FedXAI-Adaptive',
 };
 
 export const ACTION_LABELS: Record<string, string> = {

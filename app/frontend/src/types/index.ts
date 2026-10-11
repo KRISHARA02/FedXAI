@@ -270,7 +270,7 @@ export interface RemovedSite {
 
 export interface RunConfig {
   task: Task;
-  algorithm: 'scaffold' | 'fedavg' | 'fedprox';
+  algorithm: 'scaffold' | 'fedavg' | 'fedprox' | 'fedprox_scaffold' | 'adaptive';
   site_ids: string[];
   rounds: number;
   local_epochs: number;

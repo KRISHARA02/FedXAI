@@ -28,7 +28,7 @@ CYCLE_ID = Path(..., pattern=r"^cycle-\d{8}-\d{6}$")
 
 class RunIn(BaseModel):
     task: Literal["progression", "staging"] = "progression"
-    algorithm: Literal["scaffold", "fedavg", "fedprox"] = "fedavg"
+    algorithm: Literal["scaffold", "fedavg", "fedprox", "fedprox_scaffold", "adaptive"] = "fedavg"
     site_ids: List[str] = Field(default_factory=lambda: ["hospital_a", "hospital_b", "hospital_c"], min_length=2)
     rounds: int = Field(default=10, ge=1, le=50)
     local_epochs: int = Field(default=1, ge=1, le=5)

@@ -57,7 +57,7 @@ TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(\+
 ALLOWED_METRICS = {
     "n", "positives", "pr_auc", "roc_auc", "recall_at_spec70", "threshold_at_spec70",
     "balanced_accuracy", "macro_f1", "train_loss", "local_steps", "epsilon",
-    "recall_at_threshold", "specificity_at_threshold", "brier", "ece",
+    "recall_at_threshold", "specificity_at_threshold", "brier", "ece", "loss", "sensitivity", "specificity",
 }
 
 HARMONISATION_STAGES = {
