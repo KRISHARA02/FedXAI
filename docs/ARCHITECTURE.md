@@ -2,7 +2,8 @@
 
 A guide to where everything lives in the repository and what happens, step by step, when the
 model is trained, released, used for a patient, and rolled back. For setup and results, see the
-[README](../README.md).
+[README](../README.md); for the roles and rules, [GOVERNANCE.md](GOVERNANCE.md); for a dated log of
+the work done so far, [ACTIVITY.md](ACTIVITY.md).
 
 ---
 
@@ -80,7 +81,7 @@ FedXAI/
 │   │
 │   ├── frontend/                 React + TypeScript user interface (Vite)
 │   │   └── src/
-│   │       ├── App.tsx               navigation; admin and clinician menus
+│   │       ├── App.tsx               navigation; super admin, hospital admin and clinician menus
 │   │       ├── services/api.ts       every call to the backend
 │   │       ├── types/index.ts        data types shared by the pages
 │   │       ├── pages/                one file per screen
@@ -89,9 +90,9 @@ FedXAI/
 │   │       │   ├── Patients.tsx, PatientWorkspace.tsx    patient list; visit + assessment screen
 │   │       │   ├── Assessments.tsx                       clinician assessments and reports
 │   │       │   ├── Training.tsx, GeneralModel.tsx        start and watch federated training
-│   │       │   ├── Sites.tsx                             participating hospitals (admin)
-│   │       │   ├── ModelVersions.tsx                     versions, compare, activate, roll back (admin)
-│   │       │   └── Reports.tsx                           run reports, audit, monthly summary
+│   │       │   ├── Sites.tsx                             all hospitals (super admin); own hospital's operations (hospital admin)
+│   │       │   ├── ModelVersions.tsx                     versions, activation checks, roll back, revoke; own results (hospital admin)
+│   │       │   └── Reports.tsx                           federation, hospital and clinician reports; audit
 │   │       ├── components/           reusable pieces (SHAP chart, scan panel, dialogs, ...)
 │   │       └── styles/               CSS
 │   │
@@ -127,13 +128,16 @@ FedXAI/
 │   ├── site_train.py                 a remote hospital trains on its own CSV
 │   └── create_user.py                add a clinician or administrator account
 │
-├── tests/                        pytest tests (152); one file per area
+├── tests/                        pytest tests (193); one file per area
 ├── docs/                         report, requirements, security register, this file
 ├── data/                         created at run time, git-ignored (never committed):
 │   ├── adni/                         raw ADNI tables (ADNI data use agreement)
 │   ├── sites/<hospital>/records.csv  each hospital's patient table used for training
-│   ├── registry/                     model versions (*.json) + index.json
+│   ├── registry/                     model versions (*.json), index.json, revocations.json
 │   ├── runs/                         training run reports
+│   ├── hospitals.json                hospital membership and state (participation, automation, baselines)
+│   ├── agents/<hospital>/            each Site Agent's last checks and drift baseline (stays at the hospital)
+│   ├── federation/                   policy, heartbeats, signing keys (back up keys/ with registry/)
 │   └── fedxai_node.db                the node's database
 ├── requirements.txt              Python packages
 └── pytest.ini                    test settings (code is imported from app/)
@@ -163,6 +167,7 @@ sequenceDiagram
     participant H as Each hospital
     participant S as Server
     participant R as Registry
+    Note over H: Site Agent readiness check; skipped, paused or blocked hospitals sit out
     Note over H: split own patients 65% train / 15% validation / 20% test
     H->>S: 1. harmonisation sums (counts, sums, sums of squares)
     S->>H: frozen preprocessing (means, stds, site corrections)
@@ -178,6 +183,18 @@ sequenceDiagram
     Note over S: 4. release gate
     S->>R: 5. store signed version (released or rejected)
 ```
+
+**Step 0, who takes part.** Before a run starts (`consortium_service.start`):
+- each hospital's Site Agent checks its data (schema, required values, impossible values, labelled
+  patients, record-count change, the active model's inputs). A hospital that fails is **blocked**;
+- a hospital whose administrator chose *skip next round* or *pause* sits out; so does one with its
+  automation paused, for scheduled runs;
+- at least two hospitals must take part, otherwise the run is refused;
+- the federation policy is a ceiling: the run uses the stricter of its own and the policy's epsilon
+  limit and gate tolerance.
+
+Hospitals that sit out are recorded in the run and the audit log, and are still checked by the
+release gate (step 4).
 
 **Step 1, preprocessing that every hospital shares.** For each patient record
 (`app/ml/data/preprocessing.py`):
@@ -206,15 +223,24 @@ progression, temperature scaling for staging). The **decision threshold** is cho
 patients to reach specificity about 0.70. Test patients are never used for this.
 
 **Step 4, release gate.** A new version is **released** only if:
-- no hospital's test score is worse than the currently active version by more than 0.02;
-- every hospital's privacy budget is epsilon ≤ 5.
+- no member hospital's test score is worse than the currently active version by more than 0.02.
+  This covers the hospitals that trained **and** the ones that sat the round out: those score the new
+  and the active version on their own test patients (inference only), marked "(did not train)". A
+  member whose records cannot be read fails the gate;
+- every hospital's privacy budget is epsilon ≤ 5 (or the stricter policy value).
 
-Otherwise it is stored as **rejected** and can never be activated.
+Otherwise it is stored as **rejected** and can never be activated. The gate records which hospitals
+it evaluated (`evaluated_sites`).
 
 **Step 5, registry** (`app/ml/model_registry.py`).
 - The version is saved as one JSON file containing the weights, the frozen preprocessing, the
   calibration, the threshold and the SHAP reference patient. It contains no patient records.
-- Its SHA-256 hash and an HMAC signature go into `index.json`.
+- Its SHA-256 hash and an **Ed25519 signature** made with the federation's private key go into
+  `index.json`; hospitals verify with the public key (`app/ml/signing.py`). Versions from before
+  public-key signing carry an HMAC and are still verified that way ("Shared key (older)").
+- If this node's key is missing or is not the one a version was signed with, the version shows as
+  "Key unavailable": it gives no result and is not rolled back automatically. A new development key is
+  never created once the registry holds signed versions.
 - Versions are numbered `progression-v1.0`, `v1.1`, …; the December cycle starts a new major
   version.
 
@@ -240,21 +266,25 @@ stateDiagram-v2
 ```
 
 - **Activation is a request** (`lifecycle_service.py`), by the super administrator or the monthly
-  scheduler. It goes ahead only if all five checks pass, otherwise it is refused and audited:
+  scheduler. It goes ahead only if all six checks pass, otherwise it is refused and audited:
   - release gate;
   - privacy budget under the current policy;
   - not revoked;
+  - checked at this hospital: trained or evaluated at the node's own hospital, whose clinicians use it;
   - federation signature;
   - health check.
 - **Monthly scheduler** (`consortium_service.py`): on the 30th of each month (the last day in February)
-  it retrains each task with the last run's settings, on the hospitals that take part (§9). A released
-  version is put forward for activation through the same checks.
+  it retrains each task with the last run's settings, on the hospitals that take part (§4, step 0). A
+  released version is put forward for activation through the same checks, unless this node's hospital
+  has paused its automation. A run counts as finished only after its baselines, activation request and
+  saved record are all done.
 - **Rollback**: the active version is marked **Withdrawn** with a reason, and the version it replaced
   is restored after its own health check. It happens manually (*Roll back*, with a reason), or
   automatically by the Site Agent when the active model file can't be loaded during an assessment,
   unless the hospital paused automation.
 - **Revocation**: the version is no longer trusted anywhere. The federation signs a revocation
-  record. A revoked version can never be activated, restored or loaded.
+  record, and the registry keeps its own record too, so a revoked version stays revoked even if the
+  signing key is later lost or replaced. A revoked version can never be activated, restored or loaded.
 
 Every change is in the tamper-evident audit log. Details: [GOVERNANCE.md](GOVERNANCE.md).
 
@@ -351,6 +381,10 @@ Full rules: [GOVERNANCE.md](GOVERNANCE.md).
 | add or change a model input | `app/ml/data/cohort.py` (+ `adni.py` for ADNI) |
 | change training defaults (rounds, DP, learning rate) | `FederationConfig` in `app/ml/federated/federation.py` |
 | change the release gate rules | `release_gate` in `app/ml/federated/federation.py` |
+| change who takes part in a round | `plan_participation` in `app/backend/services/consortium_service.py` |
+| change the Site Agent's checks or thresholds | `app/ml/federated/site_agent.py` |
+| change the activation checks | `app/backend/services/lifecycle_service.py` |
+| change roles and permissions | `app/backend/core/permissions.py` |
 | change the network size | `app/ml/models/tabular_mlp.py` |
 | change how a patient is assessed | `app/backend/services/clinical_service.py` |
 | change the scheduler or auto-activation | `app/backend/services/consortium_service.py` |
