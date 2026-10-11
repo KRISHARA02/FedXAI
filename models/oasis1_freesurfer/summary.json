@@ -1,0 +1,102 @@
+{
+  "binary_mri": {
+    "model": "logreg_C0.05 on roi features",
+    "heldout": {
+      "accuracy": 0.8444444444444444,
+      "balanced_accuracy": 0.8333333333333333,
+      "auc": 0.8559670781893003
+    },
+    "dev_cv": {
+      "accuracy": 0.8022099447513813,
+      "balanced_accuracy": 0.7917484276729561,
+      "auc": 0.8709182389937107,
+      "acc_sd": 0.008119855500938742
+    },
+    "all_cv": {
+      "accuracy": 0.7995575221238939,
+      "balanced_accuracy": 0.7876586627859972,
+      "auc": 0.8687606112054329,
+      "acc_sd": 0.011546892345752133
+    }
+  },
+  "cn_vs_ad_mri": {
+    "model": "logreg_C0.2 on all features",
+    "heldout": {
+      "accuracy": 0.90625,
+      "balanced_accuracy": 0.8629629629629629,
+      "auc": 0.8962962962962964
+    },
+    "dev_cv": {
+      "accuracy": 0.9047619047619048,
+      "balanced_accuracy": 0.7892452830188679,
+      "auc": 0.8905660377358491,
+      "acc_sd": 0.01738801769857668
+    },
+    "all_cv": {
+      "accuracy": 0.8968354430379746,
+      "balanced_accuracy": 0.756827067669173,
+      "auc": 0.8905864661654137,
+      "acc_sd": 0.017912622402639133
+    }
+  },
+  "3class_mri": {
+    "model": "logreg_C0.05 on roi features",
+    "heldout": {
+      "accuracy": 0.7111111111111111,
+      "balanced_accuracy": 0.5291547958214625,
+      "auc": 0.7997005909042946
+    },
+    "dev_cv": {
+      "accuracy": 0.703867403314917,
+      "balanced_accuracy": 0.5232647226986848,
+      "auc": 0.8064563506860474,
+      "acc_sd": 0.011376386896118243
+    },
+    "all_cv": {
+      "accuracy": 0.6933628318584071,
+      "balanced_accuracy": 0.5235981129293823,
+      "auc": 0.8186741863886574,
+      "acc_sd": 0.014276341420266975
+    }
+  },
+  "binary_mri_mmse": {
+    "model": "logreg_C0.05 on roi features",
+    "heldout": {
+      "accuracy": 0.8666666666666667,
+      "balanced_accuracy": 0.8518518518518519,
+      "auc": 0.9156378600823045
+    },
+    "dev_cv": {
+      "accuracy": 0.8287292817679559,
+      "balanced_accuracy": 0.8178993710691824,
+      "auc": 0.902314465408805,
+      "acc_sd": 0.0060521829558581736
+    },
+    "all_cv": {
+      "accuracy": 0.8278761061946902,
+      "balanced_accuracy": 0.8157611771363893,
+      "auc": 0.9064435281752768,
+      "acc_sd": 0.0080258217465562
+    }
+  },
+  "3class_mri_mmse": {
+    "model": "logreg_C0.2 on roi features",
+    "heldout": {
+      "accuracy": 0.7333333333333333,
+      "balanced_accuracy": 0.5415004748338081,
+      "auc": 0.8257705497520312
+    },
+    "dev_cv": {
+      "accuracy": 0.718232044198895,
+      "balanced_accuracy": 0.5779988564894226,
+      "auc": 0.8316649734976232,
+      "acc_sd": 0.020072820027165688
+    },
+    "all_cv": {
+      "accuracy": 0.7300884955752213,
+      "balanced_accuracy": 0.5944256228807312,
+      "auc": 0.846638954802844,
+      "acc_sd": 0.012198273231938268
+    }
+  }
+}
