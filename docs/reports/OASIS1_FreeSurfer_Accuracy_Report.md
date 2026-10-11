@@ -1,6 +1,6 @@
-# OASIS-1 FreeSurfer model: accuracy report
+# OASIS-1 FreeSurfer model v1.10: accuracy report
 
-226 patients with CDR, 259 features (aseg volumes / ICV, aparc thickness, grey volume and area per region, age, sex). Held-out: 45 of the 47 earlier OASIS-1 test patients (the rest have no FreeSurfer output in the release).
+Trained 2026-10-11. 226 patients with CDR, 259 features (aseg volumes / ICV, aparc thickness, grey volume and area per region, age, sex). Held-out: 45 of the 47 earlier OASIS-1 test patients (the rest have no FreeSurfer output in the release).
 ## Summary
 
 | task | model | held-out accuracy | held-out balanced acc | held-out AUC | all-patient CV accuracy |

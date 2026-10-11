@@ -14,6 +14,7 @@ import csv
 import json
 import sys
 import warnings
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,14 @@ from sklearn.svm import SVC
 warnings.filterwarnings("ignore")  # sklearn FutureWarnings flood the log
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "models" / "oasis1_freesurfer"
+FIRST_YEAR = 2026  # model versions are <year since FIRST_YEAR + 1>.<month trained>: September 2026 = 1.9
+
+
+def model_version(d):
+    return f"{d.year - FIRST_YEAR + 1}.{d.month}"
+
+
+VERSION = model_version(date.today())
 
 
 def read_stats(d):
@@ -148,7 +157,7 @@ def save(model, feats, classes, path):
     """Plain arrays, no pickle: p(class 1) = sigmoid(((x - mean) / scale) @ coef + intercept)."""
     sc, lr = model[0], model[-1]
     assert isinstance(sc, StandardScaler) and isinstance(lr, LogisticRegression), model  # ponytail: logreg only
-    np.savez(path, mean=sc.mean_, scale=sc.scale_, coef=lr.coef_, intercept=lr.intercept_,
+    np.savez(path, version=VERSION, mean=sc.mean_, scale=sc.scale_, coef=lr.coef_, intercept=lr.intercept_,
              features=np.array(feats), classes=np.array(classes))
 
 
@@ -180,7 +189,7 @@ def main(stats_dir, csv_path):
         summary[key] = {"model": best, "heldout": s, "dev_cv": cvs, "all_cv": allcv}
         if key in ("binary_mri", "cn_vs_ad_mri"):
             save(model, feats, cls, OUT / f"model_{key}.npz")
-    (OUT / "summary.json").write_text(json.dumps(summary, indent=2))
+    (OUT / "summary.json").write_text(json.dumps({"version": VERSION, "trained": str(date.today())} | summary, indent=2))
     head = ["## Summary\n", "| task | model | held-out accuracy | held-out balanced acc | held-out AUC "
             "| all-patient CV accuracy |", "|---|---|---|---|---|---|"]
     head += [f"| {k} | {v['model']} | {v['heldout']['accuracy']:.3f} | {v['heldout']['balanced_accuracy']:.3f} "
@@ -199,4 +208,5 @@ def main(stats_dir, csv_path):
 
 
 if __name__ == "__main__":
+    assert model_version(date(2026, 9, 30)) == "1.9" and model_version(date(2027, 1, 31)) == "2.1"
     main(*sys.argv[1:3])

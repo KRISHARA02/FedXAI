@@ -1,4 +1,6 @@
 {
+  "version": "1.10",
+  "trained": "2026-10-11",
   "binary_mri": {
     "model": "logreg_C0.05 on roi features",
     "heldout": {
