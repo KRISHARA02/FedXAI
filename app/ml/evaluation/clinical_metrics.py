@@ -52,6 +52,9 @@ def staging_metrics(y_true: np.ndarray, probs: np.ndarray) -> Dict[str, float]:
         "n": float(len(y_true)),
         "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
         "macro_f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
+        **({"roc_auc": float(roc_auc_score(y_true, probs, multi_class="ovr")),  # macro one-vs-rest
+            "pr_auc": float(average_precision_score(np.eye(np.asarray(probs).shape[1])[y_true], probs, average="macro"))}
+           if len(np.unique(y_true)) == np.asarray(probs).shape[1] else {}),
     }
 
 

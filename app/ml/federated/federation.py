@@ -28,6 +28,7 @@ code only ever sees the payloads.
 
 import copy
 import json
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional
 
@@ -51,11 +52,17 @@ from ml.data.preprocessing import (
 )
 from ml.evaluation import calibration as calib
 from ml.evaluation.clinical_metrics import EDUCATION_BANDS, group_recall_counts, progression_metrics, staging_metrics
+from ml.federated.adaptive import AdaptiveController, ControllerConfig, heterogeneity
 from ml.federated.egress import EgressViolation, check_payload
 from ml.federated.privacy import dp_sgd_epsilon
 from ml.models.tabular_mlp import TabularMLP
 
-ALGORITHMS = ("fedavg", "fedprox", "scaffold")
+# fedprox_scaffold: both corrections, fixed mu. adaptive (FedXAI-Adaptive): both, mu per site and round from
+# ml/federated/adaptive.py. adaptive_prox: FedProx with the adaptive mu but no SCAFFOLD (ablation).
+ALGORITHMS = ("fedavg", "fedprox", "scaffold", "fedprox_scaffold", "adaptive", "adaptive_prox")
+USES_SCAFFOLD = {"scaffold", "fedprox_scaffold", "adaptive"}
+USES_PROX = {"fedprox", "fedprox_scaffold", "adaptive", "adaptive_prox"}
+ADAPTIVE = {"adaptive", "adaptive_prox"}
 HEADLINE_METRIC = {"progression": "pr_auc", "staging": "balanced_accuracy"}
 
 
@@ -71,6 +78,13 @@ class FederationConfig:
     batch_size: int = 16
     learning_rate: float = 0.05
     fedprox_mu: float = 0.01
+    # FedXAI-Adaptive controller (docs/algorithms/FedXAI_Adaptive.md); initial values, not tuned
+    adaptive_alpha: float = 0.4
+    adaptive_beta: float = 0.4
+    adaptive_gamma: float = 0.2
+    adaptive_lambda: float = 0.3
+    mu_min: float = 0.001
+    mu_max: float = 0.1
     dp_enabled: bool = True
     noise_multiplier: float = 1.8
     clip_norm: float = 2.0
@@ -91,6 +105,8 @@ class FederationConfig:
             raise ValueError("Rounds must be 1-100 and local epochs 1-10")
         if not 0 < self.learning_rate <= 1 or self.batch_size < 2:
             raise ValueError("Learning rate must be in (0, 1] and batch size at least 2")
+        if not 0 <= self.mu_min <= self.mu_max or not 0 < self.adaptive_lambda <= 1:
+            raise ValueError("Need 0 <= mu_min <= mu_max and 0 < lambda <= 1")
         if self.dp_enabled and self.noise_multiplier <= 0:
             raise ValueError("DP-SGD needs a positive noise multiplier")
 
@@ -204,8 +220,13 @@ class SiteNode:
         probs = calib.apply(self._logits(model, preprocessor or self.preprocessor, rows), calibration)
         y = rows["label"].to_numpy()
         payload = {"kind": "evaluation", "site_id": self.site_id, "round": round_num}
+        loss = float(-np.mean(np.log(np.clip(probs[np.arange(len(y)), y], 1e-12, 1))))
         if self.task == "progression":
             payload["metrics"] = progression_metrics(y, probs[:, 1])
+            payload["metrics"]["brier"] = calib.brier_score(y, probs[:, 1])
+            if 0 < y.sum() < len(y):  # at p >= 0.5; the clinical threshold is chosen after training
+                payload["metrics"]["sensitivity"] = float((probs[y == 1, 1] >= 0.5).mean())
+                payload["metrics"]["specificity"] = float((probs[y == 0, 1] < 0.5).mean())
             if calibration is not None:
                 payload["metrics"]["brier"] = calib.brier_score(y, probs[:, 1])
                 payload["metrics"]["ece"] = calib.expected_calibration_error(y, probs[:, 1])
@@ -219,14 +240,19 @@ class SiteNode:
                 )
         else:
             payload["metrics"] = staging_metrics(y, probs)
+        payload["metrics"]["loss"] = loss
         return self.send(payload)
 
-    def train_round(self, global_model: TabularMLP, server_control, cfg: FederationConfig, round_num: int, seed: int) -> dict:
+    def train_round(self, global_model: TabularMLP, server_control, cfg: FederationConfig, round_num: int, seed: int,
+                    mu: Optional[float] = None) -> dict:
+        """One local round. `mu` is this site's proximal strength (adaptive algorithms); else cfg.fedprox_mu."""
+        mu = cfg.fedprox_mu if mu is None else mu
+        scaffold, prox = cfg.algorithm in USES_SCAFFOLD, cfg.algorithm in USES_PROX
         model = copy.deepcopy(global_model)
         model.train()
         params = dict(model.named_parameters())
         start = {k: p.detach().clone() for k, p in params.items()}
-        if cfg.algorithm == "scaffold" and self.control is None:
+        if scaffold and self.control is None:
             self.control = {k: torch.zeros_like(p) for k, p in start.items()}
 
         generator = torch.Generator().manual_seed(seed)
@@ -242,10 +268,10 @@ class SiteNode:
                 with torch.no_grad():
                     for name, p in params.items():
                         g = grads[name]
-                        if cfg.algorithm == "scaffold":
+                        if scaffold:  # g = grad F_k - c_k + c
                             g = g - self.control[name] + server_control[name]
-                        if cfg.algorithm == "fedprox":
-                            g = g + cfg.fedprox_mu * (p - start[name])
+                        if prox:  # + mu (w - W_t)
+                            g = g + mu * (p - start[name])
                         p -= cfg.learning_rate * g
                 steps += 1
                 loss_total += loss
@@ -253,7 +279,7 @@ class SiteNode:
 
         delta_w = {k: (params[k].detach() - start[k]).numpy() for k in params}
         delta_c = None
-        if cfg.algorithm == "scaffold" and steps:
+        if scaffold and steps:
             # SCAFFOLD option II: c_i+ = c_i - c + (x - y_i) / (K * lr)
             new_control = {
                 k: self.control[k] - server_control[k] + (start[k] - params[k].detach()) / (steps * cfg.learning_rate)
@@ -271,6 +297,8 @@ class SiteNode:
             "delta_control": delta_c,
             "metrics": {"train_loss": loss_total / max(steps, 1), "local_steps": float(steps)},
         }
+        if self.task == "progression":  # converters among the training patients: label distribution for H_k
+            payload["metrics"]["positives"] = float(self.y_train.sum())
         shapes = {k: tuple(p.shape) for k, p in params.items()}
         return self.send(payload, weight_shapes=shapes)
 
@@ -331,7 +359,7 @@ def aggregate(global_model: TabularMLP, updates: List[dict], server_control, alg
     with torch.no_grad():
         for name, p in global_model.named_parameters():
             p += sum(torch.from_numpy(np.asarray(u["delta_weights"][name])) * (u["num_samples"] / total) for u in updates)
-            if algorithm == "scaffold":
+            if algorithm in USES_SCAFFOLD:
                 server_control[name] += sum(torch.from_numpy(np.asarray(u["delta_control"][name])) for u in updates) / num_sites
 
 
@@ -359,14 +387,38 @@ def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, rec
     history = []
     for node in nodes:
         node.control, node.local_steps = None, 0
+    # The controller's signals are tracked for every algorithm (client drift is a reported metric); only the
+    # adaptive algorithms use its mu. H_k comes from the harmonisation moment sums (re-sent, through the egress
+    # guard) and, for progression, the converter counts each site reports with its first update.
+    adaptive_mu = cfg.algorithm in ADAPTIVE
+    moments = ({n.site_id: n.harmonisation_sums("moments", preprocessor=preprocessor)["sums"] for n in nodes}
+               if adaptive_mu else None)
+    controller = AdaptiveController(
+        ControllerConfig(cfg.adaptive_alpha, cfg.adaptive_beta, cfg.adaptive_gamma, cfg.adaptive_lambda,
+                         cfg.mu_min, cfg.mu_max), [n.site_id for n in nodes], heterogeneity(moments) if moments else None)
+    weight_bytes = sum(p.numel() for p in model.parameters()) * 4
     for r in range(1, cfg.rounds + 1):
         if should_stop and should_stop():
             break
-        updates = [node.train_round(model, server_control, cfg, r, seed=cfg.seed * 1000 + r * 10 + i) for i, node in enumerate(nodes)]
+        t0, sent = time.perf_counter(), [len(n.outbox) for n in nodes]
+        updates = [node.train_round(model, server_control, cfg, r, seed=cfg.seed * 1000 + r * 10 + i,
+                                    mu=controller.mu[node.site_id] if adaptive_mu else None)
+                   for i, node in enumerate(nodes)]
+        if len(nodes) > 1:
+            if adaptive_mu and r == 1 and cfg.task == "progression":
+                labels = {u["site_id"]: np.array([u["num_samples"] - u["metrics"]["positives"], u["metrics"]["positives"]])
+                          for u in updates}
+                controller.h = heterogeneity(moments, labels)
+            signals = controller.update(updates)
         aggregate(model, updates, server_control, cfg.algorithm, len(nodes))
+        train_seconds = time.perf_counter() - t0
         if not record:
             continue
+        upload = sum(len(m) for n, k in zip(nodes, sent) for m in n.outbox[k:])  # JSON bytes, site -> server
+        download = weight_bytes * len(nodes) * (2 if cfg.algorithm in USES_SCAFFOLD else 1)  # W_t (+ c) to each site
         evals = [node.evaluate(model, r) for node in nodes]
+        vals = [node.evaluate(model, r, split="val") for node in nodes]
+        total = sum(u["num_samples"] for u in updates)
         info = {
             "round": r,
             "sites": [
@@ -375,13 +427,21 @@ def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, rec
                     "num_samples": u["num_samples"],
                     "train_loss": round(u["metrics"]["train_loss"], 4),
                     **{k: round(v, 4) for k, v in e["metrics"].items()},
+                    **{f"val_{k}": round(v, 4) for k, v in ve["metrics"].items()
+                       if k in ("loss", "roc_auc", "pr_auc", "balanced_accuracy")},
+                    **({"signals": signals[u["site_id"]]} if len(nodes) > 1 else {}),
                 }
-                for u, e in zip(updates, evals)
+                for u, e, ve in zip(updates, evals, vals)
             ],
             "consortium": {HEADLINE_METRIC[cfg.task]: _weighted(evals, HEADLINE_METRIC[cfg.task])},
+            "global_train_loss": round(sum(u["metrics"]["train_loss"] * u["num_samples"] for u in updates) / total, 4),
+            "global_val_loss": round(_weighted(vals, "loss"), 4),
+            "communication_bytes": {"upload": upload, "download": download},
+            "train_seconds": round(train_seconds, 3),
         }
         if cfg.task == "progression":
-            info["consortium"]["recall_at_spec70"] = _weighted(evals, "recall_at_spec70")
+            for m in ("recall_at_spec70", "roc_auc", "brier", "sensitivity", "specificity"):
+                info["consortium"][m] = _weighted(evals, m)
         history.append(info)
         if on_round:
             on_round(info)
@@ -390,7 +450,7 @@ def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, rec
 
 def _consortium(evals: List[dict], task: str) -> dict:
     if task != "progression":
-        return {m: _weighted(evals, m) for m in ("balanced_accuracy", "macro_f1")}
+        return {m: _weighted(evals, m) for m in ("balanced_accuracy", "macro_f1", "roc_auc", "pr_auc")}
     summary = {m: _weighted(evals, m) for m in ("pr_auc", "roc_auc", "recall_at_spec70", "brier", "ece")}
     summary.update(_pooled_rates(evals))
     return summary

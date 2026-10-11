@@ -99,6 +99,10 @@ class SiteProfile:
     volume_bias: Dict[str, float]
     missing_rates: Dict[str, float]
     location: str = ""
+    # Heterogeneity knobs for the FedXAI-Adaptive experiments (scripts/fedxai_adaptive_experiments.py);
+    # the defaults reproduce the original cohort exactly.
+    age_mean: float = 73.0
+    conversion_shift: float = 0.0  # added to the MCI -> AD conversion logit
 
 
 SITES: List[SiteProfile] = [
@@ -142,7 +146,7 @@ SITE_BY_ID: Dict[str, SiteProfile] = {s.site_id: s for s in SITES}
 
 def _simulate_subject(rng: np.random.RandomState, site: SiteProfile, diagnosis: str) -> Dict[str, float]:
     """Draw one subject's latent state (severity, amyloid) and baseline demographics."""
-    age = float(np.clip(rng.normal(73, 7), 55, 92))
+    age = float(np.clip(rng.normal(site.age_mean, 7), 55, 92))
     sex = int(rng.rand() < 0.48)
     education = float(np.clip(np.round(rng.normal(site.education_mean, 3.0)), 4, 22))
     apoe4 = int(rng.choice([0, 1, 2], p=[0.62, 0.31, 0.07] if diagnosis == "CN" else [0.40, 0.44, 0.16]))
@@ -152,7 +156,7 @@ def _simulate_subject(rng: np.random.RandomState, site: SiteProfile, diagnosis: 
 
     converted = np.nan
     if diagnosis == "MCI":
-        logit = -1.8 + 1.3 * amyloid + 0.35 * apoe4 + 0.04 * (age - 73)
+        logit = -1.8 + site.conversion_shift + 1.3 * amyloid + 0.35 * apoe4 + 0.04 * (age - 73)
         converted = int(rng.rand() < 1 / (1 + np.exp(-logit)))
         severity = rng.normal(1.55 if converted else 1.05, 0.35)
     elif diagnosis == "CN":
