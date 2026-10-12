@@ -63,12 +63,14 @@ TABLES = {
         ], "MCI → AD progression, synthetic cohort, no DP, 20 rounds, mean of 10 seeds, test patients."),
     "table_IV_explanations": (
         "TABLE IV", "Explanation Consistency Across Institutional Nodes (FedAvg)",
-        ["Stability Metric", "No DP", "With DP"], "lcc", [
-            ["SHAP Rank Correlation Between Sites (Spearman ρ)", "0.915", "0.911"],
-            ["SHAP Rank Correlation Between Runs (Spearman ρ)", "0.506", "0.233"],
-            ["3D Grad-CAM Region IoU (AD Regions, Top 10 %)", "0.025", "—"],
-            ["Grad-CAM Top-10 % Voxels in AD Regions (Chance 0.015)", "0.027", "—"],
-            ["Grad-CAM Map IoU Between Datasets", "0.415", "—"],
+        ["Stability Metric", "Model", "Value"], "llc", [
+            ["SHAP Rank Correlation Between Sites (Spearman ρ)", "Clinical MLP, no DP", "0.915"],
+            ["SHAP Rank Correlation Between Sites (Spearman ρ)", "Clinical MLP, with DP", "0.911"],
+            ["SHAP Rank Correlation Between Runs (Spearman ρ)", "Clinical MLP, no DP", "0.506"],
+            ["SHAP Rank Correlation Between Runs (Spearman ρ)", "Clinical MLP, with DP", "0.233"],
+            ["3D Grad-CAM Region IoU (AD Regions, Top 10 %)", "3D ResNet-10", "0.025"],
+            ["Grad-CAM Top-10 % Voxels in AD Regions (Chance 0.015)", "3D ResNet-10", "0.027"],
+            ["Grad-CAM Map IoU Between Datasets", "3D ResNet-10", "0.415"],
         ], "SHAP: clinical MLP, synthetic sites, 5 seeds. Grad-CAM: 3D ResNet-10 (centralized, no DP),\n"
            "layer4, 911 test scans; ADNI / OASIS-2 / OASIS-1."),
 }
