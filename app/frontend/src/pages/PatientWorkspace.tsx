@@ -29,6 +29,11 @@ const TREND_FIELDS: Array<[string, string]> = [
 ];
 const show = (value: number | null | undefined) =>
   value === null || value === undefined ? '-' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+const VITAL_LABELS: Record<string, string> = {
+  systolic_bp: 'BP systolic (mmHg)', diastolic_bp: 'BP diastolic (mmHg)', heart_rate: 'Pulse (/min)',
+  temperature: 'Temperature (°C)', height: 'Height (cm)', weight: 'Weight (kg)',
+};
+
 const STAGE_COLOURS: Record<string, string> = { CN: 'var(--green)', MCI: 'var(--amber)', AD: 'var(--red)' };
 
 /** Estimated stage as percentages, the most likely one first in weight; the clinician never selects a stage. */
@@ -138,6 +143,15 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
     setMode('edit');
     setSection('clinical');
   };
+  const importFromHospital = () => run(async () => {
+    // today's visit from the hospital's current results, assessed straight away
+    const created = await api.importHospitalResults(patient.id);
+    await api.assess(created.id);
+    setPreview(null);
+    setWhatIf(null);
+    setMode('view');
+    await reload(created.id);
+  });
   const startNewVisit = () => {
     setDraft({});
     setPreview(null);
@@ -225,6 +239,9 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
             {patient.visits.map((v) => <option key={v.id} value={v.id}>{date(v.visit_date)}</option>)}
           </select>
         </label>
+        {patient.hospital_ref && (
+          <button className="btn btn-primary btn-small" onClick={importFromHospital} disabled={busy}>Import hospital results</button>
+        )}
         <button className="btn btn-small" onClick={startNewVisit}>+ New visit</button>
         <nav className="side-nav">
           {SECTIONS.map(([id, label, icon]) => (
@@ -235,6 +252,12 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
 
       <div className="patient-main">
         <ErrorNotice error={error} />
+        {patient.alerts.length > 0 && (
+          <div className="notice notice-warn stack" style={{ gap: '0.25rem' }}>
+            <strong>Getting worse since the previous visit</strong>
+            {patient.alerts.slice(0, 4).map((a) => <span key={a.visit_id + a.message} className="small">{date(a.visit_date)}: {a.message}</span>)}
+          </div>
+        )}
 
         {section === 'overview' && (
           <>
@@ -364,14 +387,21 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
                           <td className="num">{v === null || v === undefined ? <span className="not-measured">not measured</span>
                             : <span style={{ color: bad ? 'var(--amber)' : undefined }}>{show(v)}</span>}</td>
                           <td className="small muted">{f.unit}</td>
-                          <td className="small muted">{visit.updated_at ? 'Visit record (corrected)' : 'Visit record'}<div>by {visit.created_by}</div></td>
-                          <td className="small muted">{date(visit.visit_date)}</td>
+                          <td className="small muted">{visit.provenance[f.name]?.source
+                            ?? (visit.updated_at ? 'Visit record (corrected)' : 'Visit record')}<div>by {visit.created_by}</div></td>
+                          <td className="small muted">{date(visit.provenance[f.name]?.date ?? visit.visit_date)}</td>
                           <td className="small muted">{f.low} to {f.high}</td>
                         </tr>
                       );
                     }))}
                   </tbody>
                 </table>
+                {Object.keys(visit.vitals).length > 0 && (
+                  <div className="stack" style={{ gap: '0.3rem' }}>
+                    <h3>Vitals (hospital nursing desk)</h3>
+                    <p className="small secondary">{Object.entries(visit.vitals).map(([k, v]) => `${VITAL_LABELS[k] ?? k} ${v}`).join(' · ')}</p>
+                  </div>
+                )}
               </>
             )}
             {mode === 'view' && !visit && <p className="muted">No visits yet. Use "+ New visit" to record one.</p>}

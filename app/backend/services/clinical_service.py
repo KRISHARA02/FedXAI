@@ -45,6 +45,7 @@ class AssessmentUnavailable(Exception):
 
 # Plain names for the stage codes stored with each visit (CN / MCI / AD).
 STAGE_NAMES = {"CN": "Normal cognition", "MCI": "Mild cognitive impairment", "AD": "Alzheimer's dementia"}
+NO_RISK_FOR_AD = "No progression risk is given: the most likely current stage is Alzheimer's dementia."
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -125,6 +126,8 @@ def create_patient(data: dict, user: dict) -> dict:
 def _visit_row(row) -> dict:
     visit = dict(row)
     visit["values"] = json.loads(visit.pop("values_json"))
+    visit["vitals"] = json.loads(visit.pop("vitals_json", None) or "{}")
+    visit["provenance"] = json.loads(visit.pop("provenance_json", None) or "{}")
     return visit
 
 
@@ -143,17 +146,52 @@ def get_patient(patient_id: int, user: dict, log_access: bool = True) -> dict:
     result = dict(patient)
     result["visits"] = [_visit_row(v) for v in visits]
     result["assessments"] = [_assessment_row(a) for a in assessments]
+    result["alerts"] = progress_alerts(result["visits"], result["assessments"])
     return result
 
 
-def add_visit(patient_id: int, visit_date: str, values: dict, user: dict) -> dict:
+STAGE_ORDER = {"CN": 0, "MCI": 1, "AD": 2}
+RISK_RISE, MMSE_DECLINE_PER_YEAR = 0.10, 3.0
+
+
+def progress_alerts(visits: List[dict], assessments: List[dict]) -> List[dict]:
+    """Signs that the patient is getting worse between consecutive visits, newest first: the estimated stage
+    moves towards dementia, the 24-month risk rises by RISK_RISE or more, or MMSE falls by MMSE_DECLINE_PER_YEAR
+    points a year or more."""
+    latest = {}
+    for a in assessments:  # newest first: keep each visit's latest assessment
+        latest.setdefault(a["visit_id"], a["result"]["results"])
+    alerts = []
+    for prev, cur in zip(visits, visits[1:]):
+        years = max((date.fromisoformat(cur["visit_date"]) - date.fromisoformat(prev["visit_date"])).days / 365.25, 0.25)
+        found = []
+        before, now = latest.get(prev["id"], {}), latest.get(cur["id"], {})
+        s0, s1 = before.get("staging", {}).get("category"), now.get("staging", {}).get("category")
+        if s0 in STAGE_ORDER and s1 in STAGE_ORDER and STAGE_ORDER[s1] > STAGE_ORDER[s0]:
+            found.append(f"Estimated stage moved from {STAGE_NAMES[s0].lower()} to {STAGE_NAMES[s1].lower()}")
+        r0, r1 = before.get("progression", {}).get("risk"), now.get("progression", {}).get("risk")
+        if r0 is not None and r1 is not None and r1 - r0 >= RISK_RISE:
+            found.append(f"24-month risk rose from {r0:.0%} to {r1:.0%}")
+        m0, m1 = prev["values"].get("mmse"), cur["values"].get("mmse")
+        if m0 is not None and m1 is not None and (m0 - m1) / years >= MMSE_DECLINE_PER_YEAR:
+            found.append(f"MMSE fell from {m0:g} to {m1:g} ({(m0 - m1) / years:.1f} points a year)")
+        alerts += [{"visit_id": cur["id"], "visit_date": cur["visit_date"], "message": m} for m in found]
+    return alerts[::-1]
+
+
+def add_visit(patient_id: int, visit_date: str, values: dict, user: dict, vitals: Optional[dict] = None,
+              provenance: Optional[dict] = None) -> dict:
+    """`vitals` and `provenance` (where and when each value was measured) come with results imported from the
+    hospital (hospital_service.import_latest)."""
     clean = validate_values(values)
     with get_connection() as conn:
         if conn.execute("SELECT 1 FROM patients WHERE id = ?", (patient_id,)).fetchone() is None:
             raise NotFound(f"Patient {patient_id} not found")
         cur = conn.execute(
-            "INSERT INTO visits (patient_id, visit_date, values_json, created_at, created_by) VALUES (?, ?, ?, ?, ?)",
-            (patient_id, visit_date, json.dumps(clean), _now(), user["username"]),
+            "INSERT INTO visits (patient_id, visit_date, values_json, created_at, created_by, vitals_json, provenance_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (patient_id, visit_date, json.dumps(clean), _now(), user["username"],
+             json.dumps(vitals) if vitals else None, json.dumps(provenance) if provenance else None),
         )
         visit_id = cur.lastrowid
     audit.record(user["username"], "visit_created", f"visit:{visit_id}", patient_id=patient_id)
@@ -194,12 +232,24 @@ def _record_for(patient: dict, visit: dict, values: dict) -> dict:
     }
 
 
-def _explain(model: LoadedModel, record: dict) -> dict:
+def _explain(model: LoadedModel, record: dict, output: Optional[str] = None) -> dict:
+    """One result with its SHAP explanation. `output` (progression / staging) picks the unified network's head;
+    a single-task model answers its own task."""
+    output = output or model.task
     missing = model.preprocessor.check_record(record)
     x, _ = model.preprocessor.transform(pd.DataFrame([record]), settings.NODE_SITE_ID)
-    probs = model.predict(x)[0]
+    if output == "progression" and model.task == "unified":
+        # P(dementia within 24 months) from the risk head; one column so SHAP explains exactly that number
+        def predict(rows):
+            p24 = model.predict_risk(rows)[:, 1]
+            return np.column_stack([1 - p24, p24])
+    else:
+        predict = model.predict
+    probs = predict(x)[0]
+    risk_12m = float(model.predict_risk(x)[0, 0]) if output == "progression" and model.task == "unified" else None
+    class_names = TASKS[output]["classes"] if model.task == "unified" else model.class_names
 
-    if model.task == "progression":
+    if output == "progression":
         target = 1
         risk = float(probs[1])
         elevated = risk >= model.threshold
@@ -213,33 +263,36 @@ def _explain(model: LoadedModel, record: dict) -> dict:
         target = int(np.argmax(probs))
         confidence = float(probs[target])
         risk = None
-        category = model.class_names[target]
+        category = class_names[target]
         headline = f"Current stage estimate: {STAGE_NAMES[category].lower()}"
 
     groups = [model.preprocessor.input_columns(name) for name in model.preprocessor.features]
     try:
-        values = shapley_values(lambda rows: model.predict(rows)[:, target], x[0], model.reference, groups)
-        baseline = float(model.predict(model.reference[None, :])[0, target])
+        values = shapley_values(lambda rows: predict(rows)[:, target], x[0], model.reference, groups)
+        baseline = float(predict(model.reference[None, :])[0, target])
         if not np.all(np.isfinite(values)) or abs(values.sum() - (probs[target] - baseline)) > 1e-4:
             raise ValueError("contributions do not add up to the prediction")
     except Exception as exc:
         raise AssessmentUnavailable(f"Assessment withheld: the explanation could not be produced ({exc}).") from exc
 
     contributions = rank_contributions(model.preprocessor.features, values, record)
+    threshold = model.threshold if output == "progression" else None
     return {
-        "task": model.task,
-        "task_title": TASKS[model.task]["title"],
+        "task": output,
+        "model_task": model.task,
+        "task_title": TASKS[output]["title"],
         "model_version": model.version_id,
         "model_sha256": model.entry["sha256"],
         "headline": headline,
         "category": category,
         "risk": risk,
-        "decision_threshold": model.threshold if model.task == "progression" else None,
+        "risk_12m": None if risk_12m is None else round(risk_12m, 4),
+        "decision_threshold": threshold,
         "confidence": round(float(confidence), 4),
-        "probabilities": {name: round(float(p), 4) for name, p in zip(model.class_names, probs)},
+        "probabilities": {name: round(float(p), 4) for name, p in zip(class_names, probs)},
         "baseline": round(baseline, 4),
         "contributions": contributions,
-        "summary": plain_language_summary(headline, risk, model.threshold if model.task == "progression" else None, contributions),
+        "summary": plain_language_summary(headline, risk, threshold, contributions),
         "missing": [FEATURE_BY_NAME[n].label for n in missing],
     }
 
@@ -257,19 +310,17 @@ def run_assessment(visit_id: int, user: dict, override_values: Optional[dict] = 
     results, notes = {}, []
     # Staging first: the estimated stage decides whether a progression risk is meaningful. The clinician
     # records measurements only, never a diagnosis.
-    for task in ("staging", "progression"):
+    # The unified network answers both questions in one model; without it the two single-task models are used.
+    tasks = ("unified",) if reg.active("unified") is not None else ("staging", "progression")
+    for task in tasks:
         entry = reg.active(task)
         if entry is None:
             title = TASKS[task]["title"]
             notes.append(f"No active model on this node for {title[0].lower()}{title[1:]}.")
             continue
-        stage = results.get("staging", {}).get("category")
-        if task == "progression" and stage == "AD":
-            notes.append("No progression risk is given: the most likely current stage is Alzheimer's dementia.")
+        if task == "progression" and results.get("staging", {}).get("category") == "AD":
+            notes.append(NO_RISK_FOR_AD)
             continue
-        if task == "progression" and stage == "CN":
-            notes.append("The most likely current stage is cognitively normal; the progression model was trained on "
-                         "patients with mild cognitive impairment, so its risk is indicative only.")
         try:
             model = load_model(entry)
         except KeyUnavailableError as exc:  # this node cannot check signatures: a setup problem, not a faulty model
@@ -293,10 +344,18 @@ def run_assessment(visit_id: int, user: dict, override_values: Optional[dict] = 
                 notes.append(f"The active {task} model failed to load and was withdrawn; no earlier version is available.")
                 continue
             model = load_model(restored)
-        try:
-            results[task] = _explain(model, record)
-        except MissingDataError as exc:
-            raise AssessmentUnavailable(f"Assessment refused: {exc}.") from exc
+        for output in (("staging", "progression") if task == "unified" else (task,)):
+            stage = results.get("staging", {}).get("category")
+            if output == "progression" and stage == "AD":
+                notes.append(NO_RISK_FOR_AD)
+                continue
+            if output == "progression" and stage == "CN":
+                notes.append("The most likely current stage is cognitively normal; the risk model was trained on "
+                             "patients with mild cognitive impairment, so its risk is indicative only.")
+            try:
+                results[output] = _explain(model, record, output)
+            except MissingDataError as exc:
+                raise AssessmentUnavailable(f"Assessment refused: {exc}.") from exc
     if not results:
         raise AssessmentUnavailable(" ".join(notes) or "No model is active on this node.")
 
@@ -401,6 +460,8 @@ def render_report(assessment_id: int, user: dict) -> str:
             side = "above" if res["risk"] >= res["decision_threshold"] else "below"
             risk = (f"<p><b>Estimated probability of progression within 24 months:</b> {res['risk']:.0%} "
                     f"({side} the model's decision threshold of {res['decision_threshold']:.0%})</p>")
+            if res.get("risk_12m") is not None:
+                risk += f"<p><b>Estimated probability of progression within 12 months:</b> {res['risk_12m']:.0%}</p>"
         if res["task"] == "staging":
             risk = ("<p><b>Estimated stage:</b> " + " &middot; ".join(
                 f"{e(STAGE_NAMES[k])} {p:.0%}" for k, p in res["probabilities"].items()) + "</p>")

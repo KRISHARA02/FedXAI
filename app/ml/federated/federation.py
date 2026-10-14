@@ -39,7 +39,7 @@ import torch.nn.functional as F
 from torch.func import functional_call, grad_and_value, vmap
 from sklearn.model_selection import train_test_split
 
-from ml.data.cohort import DIAGNOSES, SITES
+from ml.data.cohort import DIAGNOSES, FEATURE_BY_NAME, SITES
 from ml.data.preprocessing import (
     FeaturePreprocessor,
     moment_sums,
@@ -56,6 +56,7 @@ from ml.federated.adaptive import AdaptiveController, ControllerConfig, heteroge
 from ml.federated.egress import EgressViolation, check_payload
 from ml.federated.privacy import dp_sgd_epsilon
 from ml.models.tabular_mlp import TabularMLP
+from ml.models.unified_net import UnifiedNet, unified_loss
 
 # fedprox_scaffold: both corrections, fixed mu. adaptive (FedXAI-Adaptive): both, mu per site and round from
 # ml/federated/adaptive.py. adaptive_prox: FedProx with the adaptive mu but no SCAFFOLD (ablation).
@@ -63,7 +64,23 @@ ALGORITHMS = ("fedavg", "fedprox", "scaffold", "fedprox_scaffold", "adaptive", "
 USES_SCAFFOLD = {"scaffold", "fedprox_scaffold", "adaptive"}
 USES_PROX = {"fedprox", "fedprox_scaffold", "adaptive", "adaptive_prox"}
 ADAPTIVE = {"adaptive", "adaptive_prox"}
-HEADLINE_METRIC = {"progression": "pr_auc", "staging": "balanced_accuracy"}
+HEADLINE_METRIC = {"progression": "pr_auc", "staging": "balanced_accuracy", "unified": "balanced_accuracy"}
+# Metrics the release gate holds every hospital to; the unified network must not get worse at either question.
+GATE_METRICS = {"progression": ["pr_auc"], "staging": ["balanced_accuracy"], "unified": ["balanced_accuracy", "risk24_pr_auc"]}
+
+
+HIDEABLE_GROUPS = ("Cognitive", "Genetics & fluid", "MRI volumetry", "MRI cortical thickness")
+
+
+def make_model(task: str, num_inputs: int, hidden=None) -> torch.nn.Module:
+    if task == "unified":
+        return UnifiedNet(num_inputs, hidden=hidden or (256, 128))
+    return TabularMLP(num_inputs, 2 if task == "progression" else 3)
+
+
+# Unified network with DP-SGD: width 64/32, noise 2.0, 30 rounds of 1 local epoch kept epsilon <= 4 at every ADNI
+# hospital and scored best on the hospitals' validation patients (docs/reports/Unified_Federated_vs_Centralised.md).
+TASK_DEFAULTS = {"unified": {"rounds": 30, "noise_multiplier": 2.0}}
 
 
 @dataclass
@@ -93,6 +110,15 @@ class FederationConfig:
     seed: int = 42
     gate_tolerance: float = 0.02
     max_epsilon: float = 5.0
+    # unified network only: hidden layer widths, and the share of training patients whose tests are randomly
+    # hidden in each batch (so the model answers from whatever tests a patient has)
+    hidden: List[int] = field(default_factory=lambda: [64, 32])
+    hide_tests: float = 0.5
+
+    @classmethod
+    def for_task(cls, task: str, **overrides) -> "FederationConfig":
+        """A task's default settings; explicit overrides win."""
+        return cls(**{**TASK_DEFAULTS.get(task, {}), "task": task, **overrides})
 
     def validate(self) -> None:
         if self.task not in HEADLINE_METRIC:
@@ -122,21 +148,34 @@ def _task_rows(records: pd.DataFrame, task: str) -> pd.DataFrame:
     if task == "progression":
         rows = records[(records["diagnosis"] == "MCI") & records["converted_24m"].notna()].copy()
         rows["label"] = rows["converted_24m"].astype(int)
+    elif task == "unified":
+        # every patient trains the stage head; patients with a known 12 / 24-month outcome also train the risk
+        # head (-1 = unknown). Records from before the 12-month label have no converted_12m column.
+        rows = records.copy()
+        rows["label"] = rows["diagnosis"].map(DIAGNOSES.index)
+        for horizon in (12, 24):
+            column = f"converted_{horizon}m"
+            known = rows[column] if column in rows else pd.Series(np.nan, index=rows.index)
+            rows[f"risk{horizon}"] = known.fillna(-1).astype(float)
     else:
         rows = records.copy()
         rows["label"] = rows["diagnosis"].map(DIAGNOSES.index)
     return rows.reset_index(drop=True)
 
 
-def per_sample_gradients(model: torch.nn.Module, x: torch.Tensor, y: torch.Tensor, weights: torch.Tensor):
+def per_sample_gradients(model: torch.nn.Module, x: torch.Tensor, y: torch.Tensor, weights: torch.Tensor,
+                         loss_fn: Optional[Callable] = None):
     """Each patient's own gradient of their weighted loss (row i = patient i), and the losses.
 
-    Vectorised with torch.func; the same values as one autograd call per patient.
+    Vectorised with torch.func; the same values as one autograd call per patient. `loss_fn(logits, y)` replaces
+    the weighted cross-entropy (the unified network's two-part loss); `weights` is then unused.
     """
     params = {k: p.detach() for k, p in model.named_parameters()}
 
     def loss_of_one(p, xi, yi, wi):
         logits = functional_call(model, p, (xi.unsqueeze(0),))
+        if loss_fn is not None:
+            return loss_fn(logits, yi.unsqueeze(0))
         return F.cross_entropy(logits, yi.unsqueeze(0)) * wi
 
     return vmap(grad_and_value(loss_of_one), in_dims=(None, 0, 0, 0), randomness="different")(params, x, y, weights)
@@ -155,10 +194,21 @@ class SiteNode:
         self.records = records
         self.task = task
         rows = _task_rows(records, task)
-        rest, self.test_df = train_test_split(rows, test_size=test_fraction, stratify=rows["label"], random_state=seed)
-        self.train_df, self.val_df = train_test_split(
-            rest, test_size=val_fraction / (1 - test_fraction), stratify=rest["label"], random_state=seed
-        )
+        if "subject_id" in rows and rows["subject_id"].duplicated().any():
+            # several visits per patient (follow-up rows): split patients, so no patient is in two splits
+            first = rows.drop_duplicates("subject_id")
+            rest_ids, test_ids = train_test_split(first["subject_id"], test_size=test_fraction,
+                                                  stratify=first["label"], random_state=seed)
+            rest_first = first[first["subject_id"].isin(set(rest_ids))]
+            train_ids, val_ids = train_test_split(rest_first["subject_id"], test_size=val_fraction / (1 - test_fraction),
+                                                  stratify=rest_first["label"], random_state=seed)
+            pick = lambda ids: rows[rows["subject_id"].isin(set(ids))]
+            self.train_df, self.val_df, self.test_df = pick(train_ids), pick(val_ids), pick(test_ids)
+        else:
+            rest, self.test_df = train_test_split(rows, test_size=test_fraction, stratify=rows["label"], random_state=seed)
+            self.train_df, self.val_df = train_test_split(
+                rest, test_size=val_fraction / (1 - test_fraction), stratify=rest["label"], random_state=seed
+            )
         self.control: Optional[Dict[str, torch.Tensor]] = None  # SCAFFOLD c_i, never sent
         self.outbox: List[str] = []
         self.blocked = 0
@@ -193,6 +243,15 @@ class SiteNode:
         counts = torch.bincount(self.y_train, minlength=num_classes).float().clamp(min=1)
         # Class-weighted loss so the minority class (pMCI) is not ignored (risk R-03).
         self.class_weights = counts.sum() / (num_classes * counts)
+        self.loss_fn = None
+        if self.task == "unified":
+            risk = torch.tensor(self.train_df[["risk12", "risk24"]].to_numpy(), dtype=torch.float32)
+            positives = (risk == 1).sum(0).float()
+            pos_weight = ((risk == 0).sum(0).float() / positives.clamp(min=1)).clamp(max=20.0)
+            # labels: [stage, risk 12 m, risk 24 m]; local only, never sent
+            self.y_train = torch.cat([self.y_train.float().unsqueeze(1), risk], dim=1)
+            stage_weights = self.class_weights
+            self.loss_fn = lambda logits, y: unified_loss(logits, y, stage_weights, pos_weight)
 
     def _logits(self, model: TabularMLP, preprocessor: FeaturePreprocessor, rows: pd.DataFrame) -> np.ndarray:
         x, _ = preprocessor.transform(rows, self.site_id)
@@ -203,10 +262,18 @@ class SiteNode:
     def _test_scores(self, model: TabularMLP, preprocessor: FeaturePreprocessor, calibration=None) -> np.ndarray:
         return calib.apply(self._logits(model, preprocessor, self.test_df), calibration)
 
-    def calibration_sums(self, stage: str, model: TabularMLP, calibration: dict) -> dict:
-        """Sums over this site's validation patients (never its training or test patients)."""
+    def calibration_sums(self, stage: str, model: TabularMLP, calibration: dict, part: Optional[str] = None) -> dict:
+        """Sums over this site's validation patients (never its training or test patients).
+
+        Unified network: `part` (stage / risk12 / risk24) picks the head and `calibration` is that part's own;
+        risk parts use only the validation patients with a known outcome."""
         logits = self._logits(model, self.preprocessor, self.val_df)
         y = self.val_df["label"].to_numpy()
+        if part is not None:
+            if part != "stage":
+                known = self.val_df[part].to_numpy() >= 0
+                logits, y = logits[known], self.val_df[part].to_numpy()[known].astype(int)
+            logits = calib.unified_part(logits, part)
         if stage == "newton":
             sums = calib.newton_sums(logits, y, calibration)
         else:
@@ -240,6 +307,24 @@ class SiteNode:
                 )
         else:
             payload["metrics"] = staging_metrics(y, probs)
+        if self.task == "unified":
+            risk = calib.apply_risk(self._logits(model, preprocessor or self.preprocessor, rows), calibration)
+            for k, horizon in enumerate((12, 24)):
+                ry = rows[f"risk{horizon}"].to_numpy()
+                known = ry >= 0
+                if not (known.sum() and 0 < ry[known].sum() < known.sum()):
+                    continue
+                yk, pk = ry[known].astype(int), risk[known, k]
+                payload["metrics"].update({f"risk{horizon}_{name}": v for name, v in progression_metrics(yk, pk).items()})
+                if horizon == 24:
+                    payload["metrics"]["risk24_brier"] = calib.brier_score(yk, pk)
+                    if threshold is not None:
+                        predicted = (pk >= threshold).astype(int)
+                        payload["metrics"]["risk24_recall_at_threshold"] = float(predicted[yk == 1].mean())
+                        payload["metrics"]["risk24_specificity_at_threshold"] = float(1 - predicted[yk == 0].mean())
+                        payload["group_counts"] = group_recall_counts(
+                            yk, predicted, rows["education_years"].to_numpy(float)[known],
+                            rows["sex"].to_numpy(float)[known])
         payload["metrics"]["loss"] = loss
         return self.send(payload)
 
@@ -302,16 +387,34 @@ class SiteNode:
         shapes = {k: tuple(p.shape) for k, p in params.items()}
         return self.send(payload, weight_shapes=shapes)
 
+    def _hide_tests(self, x: torch.Tensor, share: float, generator: torch.Generator) -> torch.Tensor:
+        """For `share` of the patients, mark each group of tests as not measured with probability 1/2."""
+        x = x.clone()
+        chosen = torch.rand(len(x), generator=generator) < share
+        for group in HIDEABLE_GROUPS:
+            columns = [c for f in self.preprocessor.features if FEATURE_BY_NAME[f].group == group
+                       for c in self.preprocessor.input_columns(f)]
+            if not columns:
+                continue
+            hidden = chosen & (torch.rand(len(x), generator=generator) < 0.5)
+            values, flags = columns[0::2], columns[1::2]
+            x[hidden.nonzero(as_tuple=True)[0].unsqueeze(1), torch.tensor(values)] = 0.0
+            x[hidden.nonzero(as_tuple=True)[0].unsqueeze(1), torch.tensor(flags)] = 1.0
+        return x
+
     def _gradients(self, model: TabularMLP, batch: torch.Tensor, cfg: FederationConfig, generator: torch.Generator):
         x, y = self.x_train[batch], self.y_train[batch]
-        weights = self.class_weights[y]
+        if self.task == "unified" and cfg.hide_tests > 0:
+            x = self._hide_tests(x, cfg.hide_tests, generator)
+        weights = self.class_weights[y[:, 0].long() if self.loss_fn else y]
         if not cfg.dp_enabled:
             names, params = zip(*model.named_parameters())
-            loss = (F.cross_entropy(model(x), y, reduction="none") * weights).mean()
+            loss = (self.loss_fn(model(x), y) if self.loss_fn
+                    else (F.cross_entropy(model(x), y, reduction="none") * weights).mean())
             return dict(zip(names, torch.autograd.grad(loss, params))), loss.item()
 
         # DP-SGD: clip each patient's gradient to clip_norm, sum, add Gaussian noise.
-        sample_grads, losses = per_sample_gradients(model, x, y, weights)
+        sample_grads, losses = per_sample_gradients(model, x, y, weights, self.loss_fn)
         flat = torch.cat([g.reshape(len(batch), -1) for g in sample_grads.values()], dim=1)
         scale = torch.clamp(cfg.clip_norm / (flat.norm(dim=1) + 1e-12), max=1.0)
         noisy = {
@@ -343,7 +446,18 @@ def fit_preprocessor(nodes: List[SiteNode]) -> FeaturePreprocessor:
 
 
 def fit_calibration(nodes: List[SiteNode], model: TabularMLP, task: str, max_steps: int = 25) -> dict:
-    """Newton's method on the pooled validation log-likelihood, from per-site sums."""
+    """Newton's method on the pooled validation log-likelihood, from per-site sums.
+
+    Unified network: each head (stage, 12-month risk, 24-month risk) is calibrated on its own."""
+    if task == "unified":
+        calibration = calib.identity(task)
+        for part in calib.UNIFIED_PARTS:
+            for _ in range(max_steps):
+                sums = [n.calibration_sums("newton", model, calibration[part], part=part)["sums"] for n in nodes]
+                calibration[part], step = calib.newton_step(calibration[part], sums)
+                if step < 1e-6:
+                    break
+        return calibration
     calibration = calib.identity(task)
     for _ in range(max_steps):
         sums = [n.calibration_sums("newton", model, calibration)["sums"] for n in nodes]
@@ -373,16 +487,15 @@ def _pooled_rates(evals: List[dict]) -> Dict[str, Optional[float]]:
     return rates
 
 
-def _weighted(evals: List[dict], metric: str) -> Optional[float]:
-    pairs = [(e["metrics"][metric], e["metrics"]["n"]) for e in evals if metric in e["metrics"]]
+def _weighted(evals: List[dict], metric: str, count: str = "n") -> Optional[float]:
+    pairs = [(e["metrics"][metric], e["metrics"][count]) for e in evals if metric in e["metrics"]]
     total = sum(n for _, n in pairs)
     return float(sum(v * n for v, n in pairs) / total) if total else None
 
 
 def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, record=True):
     torch.manual_seed(cfg.seed)
-    num_classes = 2 if cfg.task == "progression" else 3
-    model = TabularMLP(preprocessor.num_inputs, num_classes)
+    model = make_model(cfg.task, preprocessor.num_inputs, cfg.hidden)
     server_control = {k: torch.zeros_like(p) for k, p in model.named_parameters()}
     history = []
     for node in nodes:
@@ -442,6 +555,9 @@ def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, rec
         if cfg.task == "progression":
             for m in ("recall_at_spec70", "roc_auc", "brier", "sensitivity", "specificity"):
                 info["consortium"][m] = _weighted(evals, m)
+        if cfg.task == "unified":
+            for m in ("risk12_roc_auc", "risk24_roc_auc", "risk24_pr_auc"):
+                info["consortium"][m] = _weighted(evals, m, count=m[:6] + "_n")
         history.append(info)
         if on_round:
             on_round(info)
@@ -449,6 +565,16 @@ def _train_rounds(nodes, cfg, preprocessor, on_round=None, should_stop=None, rec
 
 
 def _consortium(evals: List[dict], task: str) -> dict:
+    if task == "unified":
+        summary = {m: _weighted(evals, m) for m in ("balanced_accuracy", "macro_f1", "roc_auc", "pr_auc")}
+        for horizon in (12, 24):
+            for m in ("pr_auc", "roc_auc", "recall_at_spec70"):
+                summary[f"risk{horizon}_{m}"] = _weighted(evals, f"risk{horizon}_{m}", count=f"risk{horizon}_n")
+        summary["risk24_brier"] = _weighted(evals, "risk24_brier", count="risk24_n")
+        rates = _pooled_rates([{"metrics": {k.removeprefix("risk24_"): v for k, v in e["metrics"].items()
+                                            if k.startswith("risk24_")}} for e in evals])
+        summary.update({f"risk24_{k}": v for k, v in rates.items()})
+        return summary
     if task != "progression":
         return {m: _weighted(evals, m) for m in ("balanced_accuracy", "macro_f1", "roc_auc", "pr_auc")}
     summary = {m: _weighted(evals, m) for m in ("pr_auc", "roc_auc", "recall_at_spec70", "brier", "ece")}
@@ -507,11 +633,15 @@ def run_federation(
 
     calibration = fit_calibration(nodes, model, cfg.task)
     threshold = 0.5
+    has_risk = cfg.task in ("progression", "unified")
     if cfg.task == "progression":
         threshold = calib.choose_threshold([n.calibration_sums("threshold", model, calibration)["sums"] for n in nodes])
-    final_evals = [node.evaluate(model, cfg.rounds, threshold=threshold if cfg.task == "progression" else None,
+    elif cfg.task == "unified":  # operating threshold of the 24-month risk
+        threshold = calib.choose_threshold([n.calibration_sums("threshold", model, calibration["risk24"], part="risk24")["sums"]
+                                            for n in nodes])
+    final_evals = [node.evaluate(model, cfg.rounds, threshold=threshold if has_risk else None,
                                  calibration=calibration) for node in nodes]
-    fairness = _fairness(final_evals) if cfg.task == "progression" else None
+    fairness = _fairness(final_evals) if has_risk else None
     val_evals = [node.evaluate(model, cfg.rounds, calibration=calibration, split="val") for node in nodes]
 
     epsilons = {node.site_id: node.epsilon(cfg) for node in nodes}
@@ -541,7 +671,8 @@ def run_federation(
         "rounds": history,
         "sites": sites,
         "consortium": _consortium(final_evals, cfg.task),
-        "validation": {k: v for k, v in _consortium(val_evals, cfg.task).items() if k in ("pr_auc", "roc_auc", "balanced_accuracy", "macro_f1")},
+        "validation": {k: v for k, v in _consortium(val_evals, cfg.task).items()
+                       if k in ("pr_auc", "roc_auc", "balanced_accuracy", "macro_f1", "risk24_pr_auc", "risk24_roc_auc")},
         "decision_threshold": threshold,
         "calibration": calibration,
         "fairness": fairness,
@@ -574,12 +705,12 @@ def release_gate(cfg: FederationConfig, nodes: List[SiteNode], sites: dict, regi
     Hospitals that trained are compared on their test patients; member hospitals that sat the round out
     (`left_out`) are compared the same way, scoring the new model on their test patients (inference only).
     """
-    metric = HEADLINE_METRIC[cfg.task]
+    metrics = GATE_METRICS[cfg.task]
     checks = []
     left_out = left_out or []
     active = registry.load_active(cfg.task) if registry is not None else None
 
-    def compare(site_id: str, new, old, suffix: str = "") -> None:
+    def compare(site_id: str, metric: str, new, old, suffix: str = "") -> None:
         ok = old is None or (new is not None and new >= old - cfg.gate_tolerance)
         checks.append({
             "check": f"{site_id} {metric} vs {active.version_id}{suffix}",
@@ -591,14 +722,16 @@ def release_gate(cfg: FederationConfig, nodes: List[SiteNode], sites: dict, regi
         checks.append({"check": "no site worse than active version", "passed": True, "detail": "no active version to compare against"})
     else:
         for node in nodes:
-            old = node.evaluate(active.model, 0, preprocessor=active.preprocessor)["metrics"].get(metric)
-            compare(node.site_id, sites[node.site_id].get(metric), old)
+            old = node.evaluate(active.model, 0, preprocessor=active.preprocessor)["metrics"]
+            for metric in metrics:
+                compare(node.site_id, metric, sites[node.site_id].get(metric), old.get(metric))
         for node in left_out:
-            old = node.evaluate(active.model, 0, preprocessor=active.preprocessor)["metrics"].get(metric)
-            new = node.evaluate(model, cfg.rounds, preprocessor=preprocessor, calibration=calibration)["metrics"].get(metric)
-            compare(node.site_id, new, old, " (did not train)")
+            old = node.evaluate(active.model, 0, preprocessor=active.preprocessor)["metrics"]
+            new = node.evaluate(model, cfg.rounds, preprocessor=preprocessor, calibration=calibration)["metrics"]
+            for metric in metrics:
+                compare(node.site_id, metric, new.get(metric), old.get(metric), " (did not train)")
         for site_id, reason in (not_evaluated or {}).items():
-            checks.append({"check": f"{site_id} {metric} vs {active.version_id} (did not train)", "passed": False,
+            checks.append({"check": f"{site_id} {', '.join(metrics)} vs {active.version_id} (did not train)", "passed": False,
                            "detail": f"could not be evaluated: {reason}"})
     checks.append({
         "check": f"privacy budget epsilon <= {cfg.max_epsilon}",

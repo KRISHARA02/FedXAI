@@ -7,6 +7,7 @@ import { ALGORITHM_LABELS } from './format';
 import '../styles/site-admin.css';
 
 export const TASK_LABELS: Record<Task, string> = {
+  unified: 'Single network: stage + 12/24-month risk',
   progression: 'sMCI vs pMCI at 24 months',
   staging: 'CN / MCI / AD staging',
 };

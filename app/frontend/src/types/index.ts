@@ -1,7 +1,7 @@
 export type Role = 'SUPER_ADMIN' | 'HOSPITAL_ADMIN' | 'CLINICIAN';
 export type Stage = 'CN' | 'MCI' | 'AD';
 export type Feedback = 'agree' | 'uncertain' | 'disagree';
-export type Task = 'progression' | 'staging';
+export type Task = 'unified' | 'progression' | 'staging';
 
 export interface User {
   id: number;
@@ -47,6 +47,27 @@ export interface Visit {
   values: Values;
   created_by: string;
   updated_at: string | null;
+  /** vitals imported from the hospital (not model inputs) */
+  vitals: Record<string, number>;
+  /** where and when each imported measurement was taken */
+  provenance: Record<string, { source: string; date: string }>;
+}
+
+/** A patient in the hospital's register (FHIR), before or after being added to this node's log. */
+export interface HospitalPatient {
+  fhir_id: string;
+  mrn: string;
+  name: string;
+  sex: number;
+  birth_year: number | null;
+  education_years: number | null;
+  patient_id: number | null;
+}
+
+export interface ProgressAlert {
+  visit_id: number;
+  visit_date: string;
+  message: string;
 }
 
 export interface Contribution {
@@ -66,6 +87,8 @@ export interface TaskResult {
   headline: string;
   category: string;
   risk: number | null;
+  /** unified network only: risk of dementia within 12 months */
+  risk_12m?: number | null;
   decision_threshold: number | null;
   confidence: number;
   probabilities: Record<string, number>;
@@ -119,6 +142,8 @@ export interface AssessmentSummary {
 export interface Patient extends Omit<PatientSummary, 'visit_count' | 'last_visit' | 'stage' | 'last_assessed'> {
   visits: Visit[];
   assessments: Assessment[];
+  hospital_ref: string | null;
+  alerts: ProgressAlert[];
 }
 
 export interface Site {

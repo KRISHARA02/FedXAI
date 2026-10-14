@@ -61,6 +61,8 @@ def _new_profile(entry: dict) -> SiteProfile:
     )
 
 
+SCHEDULED_TASKS = ("unified",)
+
 class ConsortiumService:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -437,9 +439,10 @@ class ConsortiumService:
 
     # --- monthly schedule -----------------------------------------------------------------
     def schedule(self) -> List[dict]:
-        """Per task: when it was last trained and when the next scheduled run is due."""
+        """Per task: when it was last trained and when the next scheduled run is due. The monthly cycle trains
+        the unified network, which replaced the separate progression and staging models."""
         result = []
-        for task in ("progression", "staging"):
+        for task in SCHEDULED_TASKS:
             last = next((r for r in self.list_runs() if r["config"]["task"] == task and r["status"] == "completed"), None)
             next_due = None
             if settings.RETRAIN_DAYS > 0:
@@ -458,7 +461,8 @@ class ConsortiumService:
             if item["next_due_at"] and datetime.fromisoformat(item["next_due_at"]) <= now:
                 last = self.get_run(item["last_run"]) if item["last_run"] else {"config": {"task": item["task"]}}
                 fields = FederationConfig.__dataclass_fields__
-                cfg = FederationConfig(**{k: v for k, v in last["config"].items() if k in fields})
+                cfg = FederationConfig.for_task(item["task"], **{k: v for k, v in last["config"].items()
+                                                                 if k in fields and k != "task"})
                 cfg.site_ids = [s.site_id for s in self.members()]
                 try:
                     return self.start(cfg, {"username": "scheduler"}, trigger="scheduled", cycle=item["next_due_at"])

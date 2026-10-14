@@ -1,6 +1,6 @@
 # FedXAI single neural network (v1.10): build report
 
-Trained 2026-10-12 by `scripts/train_unified_model.py` on real ADNI data. Status: **prototype**. The model is trained, saved and evaluated, but it is not yet part of the platform (federated training, registry, clinician screens). Research prototype, not for diagnosis.
+Trained 2026-10-12 by `scripts/train_unified_model.py` on real ADNI data. Status (2026-10-15): **integrated into the platform** as task `unified`: federated training with DP-SGD, model registry, calibration, release gate, explanations for both outputs, and hospital data import (section 14). Research prototype, not for diagnosis.
 
 ## 1. Purpose
 
@@ -153,9 +153,48 @@ Retrain (ADNIMERGE2 tables exported with `scripts/extract_adnimerge.py`):
 python scripts/train_unified_model.py <folder with the exported ADNI CSV tables>
 ```
 
-## 13. Next steps to production
+## 13. Platform integration (2026-10-15)
 
-1. Replace the platform's two models (progression, staging) with this network: federated training, model registry, calibration, release gate, and explanations for both outputs.
-2. Train it through the federation with privacy protection and compare with these centralised results.
-3. Use later visits as well, to strengthen the 12- and 24-month risk.
-4. Connect hospital systems (registration, vitals, lab, MRI) so the inputs fill in automatically and each patient's visit log shows progress over time.
+| Part | What changed |
+|---|---|
+| Model | `app/ml/models/unified_net.py`; one network, outputs [CN, MCI, AD, risk 12 m, risk 24 m] |
+| Federated training | task `unified` in `app/ml/federated/federation.py`: two-part loss with DP-SGD per patient, random test hiding at every hospital, patient-grouped splits |
+| Calibration | temperature scaling for the stage head, Platt scaling for each risk horizon, fitted from sums over validation patients |
+| Release gate | every hospital checked on stage balanced accuracy and 24-month risk PR-AUC |
+| Registry | signed artefact records the architecture; loaded models give stage probabilities and 12/24-month risks |
+| Monthly cycle | trains `unified` (replaces the separate progression and staging runs) |
+| Assessment | one model fills the stage and risk results, each with its SHAP explanation; the doctor selects no diagnosis; no risk when AD is most likely |
+
+### Federated training vs the centralised prototype (same 590 held-out patients)
+
+| Training | Stage accuracy | 24-month risk AUC (MCI) | Privacy |
+|---|---|---|---|
+| Centralised prototype | 86.8 % | 0.886 | none |
+| Federated FedAvg | 88.0 % | 0.888 | none |
+| Federated FedAvg + DP-SGD | 69.7 % | 0.811 | epsilon <= 4.0 at every hospital |
+
+Federated training costs nothing in accuracy. Privacy protection costs about 18 points of stage accuracy and 0.08 of risk AUC: the smallest hospital has 256 training patients, which limits how much training fits in the privacy budget. The DP setting (network width 64/32, noise 2.0, 30 rounds of 1 epoch) was chosen on the hospitals' validation patients among settings with epsilon <= 5 everywhere, and is now the platform default for the unified network. Full tables: `docs/reports/Unified_Federated_vs_Centralised.md`.
+
+### Later visits
+
+Each patient's later visits (months 12, 24, 36 ...) were added as training rows: about 4,300 more rows.
+
+| Held-out patients | Baseline visits only | With later visits |
+|---|---|---|
+| Centralised, 24-month risk AUC, all tests | 0.886 | 0.888 |
+| Centralised, stage balanced accuracy without MMSE and CDR-SB | 57.7 % | 66.8 % |
+| Federated + DP-SGD, stage accuracy | 69.7 % | 71.7 % |
+| Federated + DP-SGD, 24-month risk AUC | 0.811 | 0.827 |
+| Federated + DP-SGD, 12-month risk AUC | 0.778 | 0.569 |
+
+Later visits did not raise the 24-month risk with all tests, made the model more robust when tests are missing, and gave mixed results under privacy protection. DP-SGD protects each training row, so a patient with several visits is less protected. The platform default therefore stays baseline visits only; later visits are an option (`build_adni_cohort --with-later-visits`, `--longitudinal`).
+
+## 14. Hospital data
+
+The doctor searches the hospital's patient register (name or MRN), adds the patient to their log, and at each visit imports the hospital's current results: vitals from the nursing desk, lab results, cognitive test scores and MRI measurements, each with its source and date. The assessment runs on the imported visit, and the patient's log warns when they get worse (stage moving towards dementia, 24-month risk up 10 points or more, MMSE down 3 or more points a year). The hospital system is a FHIR R4 server (`FEDXAI_HOSPITAL_FHIR_URL`); codes are mapped in `app/backend/services/hospital_service.py`. In development a simulated hospital with synthetic patients stands in for it.
+
+## 15. Remaining steps
+
+1. Connect a real hospital FHIR server and map its codes.
+2. Account for privacy per patient when later visits are used, so their benefit can be kept without weakening protection.
+3. Import a newly added patient's earlier hospital visits, so the log shows their history from the first day.

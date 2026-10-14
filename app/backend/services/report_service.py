@@ -17,7 +17,7 @@ from backend.services.federation_service import federation
 from backend.services.site_agent_service import agents
 from ml.model_registry import TASKS
 
-HEADLINE = {"progression": "pr_auc", "staging": "balanced_accuracy"}
+HEADLINE = {"progression": "pr_auc", "staging": "balanced_accuracy", "unified": "balanced_accuracy"}
 SECURITY_ACTIONS = ("egress_blocked", "agent_identity_rejected", "login_failed", "login_locked",
                     "model_activation_rejected", "automatic_rollback_paused")
 LIFECYCLE_ACTIONS = ("model_activated", "model_rolled_back", "model_revoked", "model_activation_rejected",

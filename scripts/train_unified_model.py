@@ -12,8 +12,10 @@ learns to answer from whatever a patient has.
 Compared on the same held-out patients against: the same network trained separately per question (what the
 platform does today, two models), and logistic regression.
 
-usage: python scripts/train_unified_model.py ADNI_TABLES_DIR
+usage: python scripts/train_unified_model.py ADNI_TABLES_DIR [--longitudinal]
   ADNI_TABLES_DIR  CSVs exported from ADNIMERGE2 with scripts/extract_adnimerge.py (see app/ml/data/adni.py)
+  --longitudinal   also train on the later visits (m12, m24, ...) of the training patients
+                   (app/ml/data/longitudinal.py build_followup_cohort); saves to models/unified_longitudinal/
 """
 import json
 import sys
@@ -149,9 +151,9 @@ def youden(y, p):
     return float(thr[np.argmax(tpr - fpr)])
 
 
-def main(adni_dir):
-    cohort = build_baseline_cohort(adni_dir)
-    cohort = cohort[cohort.diagnosis.isin(STAGES)].reset_index(drop=True)
+def main(adni_dir, longitudinal=False):
+    baseline = build_baseline_cohort(adni_dir)
+    cohort = baseline[baseline.diagnosis.isin(STAGES)].reset_index(drop=True)
     stage = cohort.diagnosis.map(STAGES.index).to_numpy()
     risk = np.column_stack([conversion_labels(adni_dir, cohort, m, stages=("CN", "MCI")).to_numpy(float)
                             for m in HORIZONS])
@@ -186,6 +188,21 @@ def main(adni_dir):
         log(f"- {m}-month label known for {np.sum(~np.isnan(col[mci]))} MCI patients "
             f"({int(np.nansum(col[mci]))} converted) and {np.sum(~np.isnan(col[stage == 0]))} CN "
             f"({int(np.nansum(col[stage == 0]))} converted)")
+
+    if longitudinal:
+        # later visits (m12, m24, ...) of the training patients as extra training rows; held-out and early-stopping
+        # patients keep their baseline row only, so the evaluation is unchanged
+        from ml.data.longitudinal import build_followup_cohort
+        later = build_followup_cohort(adni_dir, baseline)
+        later = later[later.diagnosis.isin(STAGES) & later.ptid.isin(set(cohort.ptid.iloc[tr]))].reset_index(drop=True)
+        first = len(stage)
+        X = np.vstack([X, pp.transform(later, "pooled")[0]])
+        stage = np.concatenate([stage, later.diagnosis.map(STAGES.index).to_numpy()])
+        risk = np.vstack([risk, later[["converted_12m", "converted_24m"]].to_numpy(float)])
+        tr = np.concatenate([tr, np.arange(first, first + len(later))])
+        log(f"- later visits: {len(later)} extra training rows from {later.ptid.nunique()} training patients; "
+            f"24-month label known for {int(later['converted_24m'].notna().sum())} of them "
+            f"({int(np.nansum(later['converted_24m']))} converted)")
 
     seeds = range(5)
     unified = [train(X, stage, risk, tr, va, s) for s in seeds]
@@ -234,11 +251,12 @@ def main(adni_dir):
         log(f"\nSingle network, stage confusion (rows = true CN/MCI/AD, cols = predicted):\n```\n{cm}\n```")
         summary["scenarios"][scen] = rows
 
-    OUT.mkdir(parents=True, exist_ok=True)
+    out = OUT if not longitudinal else ROOT / "models" / "unified_longitudinal"
+    out.mkdir(parents=True, exist_ok=True)
     torch.save({"version": VERSION, "stages": STAGES, "horizons": HORIZONS, "hidden": [256, 128],
-                "state_dicts": [m.state_dict() for m in unified]}, OUT / "unified_model.pt")
-    (OUT / "preprocessor.json").write_text(json.dumps(pp.to_dict(), indent=1))
-    (OUT / "summary.json").write_text(json.dumps(summary, indent=2))
+                "state_dicts": [m.state_dict() for m in unified]}, out / "unified_model.pt")
+    (out / "preprocessor.json").write_text(json.dumps(pp.to_dict(), indent=1))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2))
     tail = ["\n## Notes\n",
             "- One model file (models/unified/unified_model.pt: five copies of the same network averaged) answers "
             "both questions in one pass; weights load with torch.load(weights_only=True), no pickle.",
@@ -249,9 +267,9 @@ def main(adni_dir):
             "- Centralised prototype; the federated version trains the same network with FedAvg and DP-SGD.",
             "- ADNI participant data stays under the ADNI data use agreement; only aggregate results and weights "
             "are in this repository. Research prototype, not for diagnosis."]
-    (ROOT / "docs" / "reports" / "Unified_Model_Accuracy_Report.md").write_text("\n".join(lines + tail) + "\n",
+    (ROOT / "docs" / "reports" / f"Unified_Model_Accuracy_Report{'_Longitudinal' if longitudinal else ''}.md").write_text("\n".join(lines + tail) + "\n",
                                                                                encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], "--longitudinal" in sys.argv)

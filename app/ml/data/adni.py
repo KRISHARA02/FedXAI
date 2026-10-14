@@ -334,6 +334,7 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
         out[name] = volumes[name].to_numpy()
 
     out["converted_24m"] = conversion_labels(adni_dir, base)
+    out["converted_12m"] = conversion_labels(adni_dir, base, months=12)
     out.attrs["freesurfer_factors"] = calibrate_freesurfer(out)
     from ml.data.mri_regions import add_mri_measures  # imports this module
     out.attrs["region_factors"] = add_mri_measures(out, adni_dir)
@@ -363,7 +364,7 @@ def to_site_records(cohort: pd.DataFrame) -> Dict[str, pd.DataFrame]:
     """Split the cohort into per-node record tables in the synthetic-cohort layout."""
     cohort = cohort.assign(site_id=assign_nodes(cohort), subject_id=cohort["ptid"])
     columns = ["subject_id", "site_id", "diagnosis"] + [c for c in cohort.columns if c in _FEATURE_COLUMNS] + [
-        "converted_24m", "phase", "adni_site", "freesurfer"]
+        "converted_24m", "phase", "adni_site", "freesurfer"] + (["converted_12m"] if "converted_12m" in cohort else [])
     return {node: rows[columns].reset_index(drop=True) for node, rows in cohort.groupby("site_id")}
 
 

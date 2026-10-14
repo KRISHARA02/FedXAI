@@ -349,6 +349,31 @@ What was tried, on the development patients only:
 The images separate CN from AD reasonably; MCI is the weak class (structural change in MCI is
 small, and OASIS CDR 0.5 mixes MCI with very mild dementia). Not usable for diagnosis.
 
+### Single network: stage and 12/24-month risk in one model (task `unified`)
+
+One neural network (`app/ml/models/unified_net.py`) answers both clinical questions in one pass from any subset
+of the 27 inputs: CN / MCI / AD probabilities and the risk of dementia within 12 and 24 months (the 24-month
+risk is never below the 12-month one). It replaces the separate progression and staging models: the monthly
+cycle trains it, the release gate holds every hospital to both its stage balanced accuracy and its 24-month
+risk PR-AUC, each head is calibrated on validation patients, and an assessment explains both answers (SHAP).
+The clinician records measurements only; no progression risk is shown when Alzheimer's is the most likely stage.
+
+On the same 590 held-out ADNI patients (scripts/compare_unified_federated.py,
+docs/reports/Unified_Federated_vs_Centralised.md):
+
+| training | stage accuracy | 24-month risk AUC (MCI) | privacy |
+|---|---|---|---|
+| centralised prototype (scripts/train_unified_model.py) | 0.868 | 0.886 | none |
+| federated FedAvg | 0.880 | 0.888 | none |
+| federated FedAvg + DP-SGD (width 64/32, noise 2.0, 30 rounds) | 0.697 | 0.811 | epsilon <= 4.0 every hospital |
+
+The DP setting was chosen on the hospitals' validation patients among the settings with epsilon <= 5 at the
+smallest hospital (256 training patients), which is what limits it. Later visits (`--longitudinal`,
+`build_adni_cohort --with-later-visits`) add about 4,300 training rows: they leave the all-tests 24-month AUC
+unchanged (0.888) and make the model more robust when tests are missing (stage balanced accuracy without MMSE
+and CDR-SB 0.577 -> 0.668). DP-SGD protects each training row, so with several visits per patient the
+per-patient guarantee is weaker (about epsilon times the patient's number of rows).
+
 ## 8. Explainable AI workflow
 
 For an assessment (`clinical_service.run_assessment`):
@@ -474,8 +499,15 @@ assessment refused or withheld.
    when a version activated by the monthly scheduler fails its health check, or when the active
    artefact can no longer be loaded during an assessment. A withdrawn version is never restored
    automatically. Sites and Model versions are for site administrators only.
-4. **Clinician signs in**, opens *Patients*, registers a patient or picks one, and records a visit
-   (measurements with units; anything not measured is left blank).
+4. **Clinician signs in**, opens *Patients* and finds the patient in the **hospital records** (name or MRN;
+   the patient is already registered at the hospital desk), then *Add to my log*. At each visit,
+   *Import hospital results* creates today's visit from the hospital's current vitals, lab results, test
+   scores and MRI measurements (each value shows its source and date) and runs the assessment. The clinician
+   never records a diagnosis. Patients can still be registered and visits recorded by hand. The hospital system
+   is a FHIR R4 server set with `FEDXAI_HOSPITAL_FHIR_URL` (`FEDXAI_HOSPITAL_FHIR_TOKEN` if it needs one);
+   codes are mapped in `app/backend/services/hospital_service.py`. Without it, development uses a simulated
+   hospital with synthetic patients. The patient's log warns when they get worse (stage moving towards
+   dementia, 24-month risk up 10 points or more, MMSE down 3 or more points a year).
 5. On the assessment screen they **run the assessment**. The left pane shows the estimate,
    threshold, confidence, SHAP bars and plain-language summary. The right pane shows the
    patient's own values and their change over time.

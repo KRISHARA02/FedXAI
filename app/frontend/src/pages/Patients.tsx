@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../services/api';
-import { PatientSummary } from '../types';
+import { HospitalPatient, PatientSummary } from '../types';
 import { ErrorNotice, Loading, Pill, SyntheticDataNotice } from '../components/Common';
 import { NewPatientForm } from '../components/NewPatient';
 import { ageAt, date, dateTime, sexLabel, STAGE_LABELS } from '../components/format';
@@ -10,9 +10,23 @@ export const PatientsPage: React.FC<{ onOpen: (id: number) => void }> = ({ onOpe
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [hospitalSearch, setHospitalSearch] = useState('');
+  const [hospital, setHospital] = useState<HospitalPatient[] | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = (term = search) => api.patients(term).then(setPatients).catch((e) => setError(e.message));
   useEffect(() => { load(''); }, []);
+
+  const searchHospital = () => {
+    setError(null);
+    api.hospitalPatients(hospitalSearch).then(setHospital).catch((e) => setError(e.message));
+  };
+  const addToLog = (p: HospitalPatient) => {
+    setBusy(true);
+    setError(null);
+    api.enrollHospitalPatient(p.fhir_id).then((patient) => onOpen(patient.id))
+      .catch((e) => setError(e.message)).finally(() => setBusy(false));
+  };
 
   return (
     <div className="page">
@@ -29,6 +43,37 @@ export const PatientsPage: React.FC<{ onOpen: (id: number) => void }> = ({ onOpe
       </div>
       <SyntheticDataNotice />
       <ErrorNotice error={error} />
+
+      <div className="card stack">
+        <h3>Find a patient in the hospital records</h3>
+        <p className="small muted">Patients registered at the hospital desk. Adding one to your log brings in their details;
+          their vitals, lab results, test scores and MRI measurements are imported at each visit.</p>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); searchHospital(); }}>
+          <input className="input" style={{ width: 300 }} placeholder="Name or MRN" value={hospitalSearch}
+                 onChange={(e) => setHospitalSearch(e.target.value)} />
+          <button className="btn" type="submit" disabled={hospitalSearch.trim().length < 2}>Search hospital</button>
+        </form>
+        {hospital && (hospital.length === 0 ? <p className="muted small">No hospital patient matches.</p> : (
+          <table className="table">
+            <thead><tr><th>MRN</th><th>Name</th><th className="num">Born</th><th>Sex</th><th /></tr></thead>
+            <tbody>
+              {hospital.map((p) => (
+                <tr key={p.fhir_id}>
+                  <td className="mono">{p.mrn}</td>
+                  <td>{p.name}</td>
+                  <td className="num">{p.birth_year ?? '-'}</td>
+                  <td>{sexLabel(p.sex)}</td>
+                  <td className="num">
+                    {p.patient_id
+                      ? <button className="btn btn-small" onClick={() => onOpen(p.patient_id!)}>Open</button>
+                      : <button className="btn btn-primary btn-small" disabled={busy} onClick={() => addToLog(p)}>Add to my log</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+      </div>
 
       {adding && <div className="card"><NewPatientForm onCreated={(p) => onOpen(p.id)} onCancel={() => setAdding(false)} /></div>}
 

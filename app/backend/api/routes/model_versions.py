@@ -18,7 +18,7 @@ from backend.services import clinical_service, lifecycle_service
 from ml.model_registry import RegistryError
 
 router = APIRouter()
-VERSION_ID = Path(..., pattern=r"^(progression|staging)-v\d{1,4}(\.\d{1,4})?$")
+VERSION_ID = Path(..., pattern=r"^(progression|staging|unified)-v\d{1,4}(\.\d{1,4})?$")
 
 
 def _stage(entry: dict, revoked: bool) -> str:
@@ -102,7 +102,7 @@ class ReasonIn(BaseModel):
 
 
 @router.post("/rollback/{task}")
-def rollback(task: Literal["progression", "staging"], body: ReasonIn, user: dict = Depends(require("model:rollback"))):
+def rollback(task: Literal["unified", "progression", "staging"], body: ReasonIn, user: dict = Depends(require("model:rollback"))):
     """Withdraw the active version of a task (for example after it failed in use) and restore the previous one."""
     reg = clinical_service.registry()
     active = reg.active(task)

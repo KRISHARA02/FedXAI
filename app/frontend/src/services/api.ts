@@ -11,6 +11,7 @@ import {
   AuditEntry,
   FeatureSpec,
   Feedback,
+  HospitalPatient,
   ModelVersion,
   Overview,
   Patient,
@@ -125,6 +126,9 @@ export const api = {
     return request<{ full_name: string | null; patient_code: string | null; sex: number | null; birth_year: number | null }>(
       '/patients/details-from-scan', { method: 'POST', body: form });
   },
+  hospitalPatients: (search: string) => request<HospitalPatient[]>(`/hospital/patients?search=${encodeURIComponent(search)}`),
+  enrollHospitalPatient: (fhirId: string) => post<Patient>(`/hospital/patients/${encodeURIComponent(fhirId)}/enroll`, {}),
+  importHospitalResults: (patientId: number) => post<Visit>(`/patients/${patientId}/hospital-import`, {}),
   addVisit: (patientId: number, visit_date: string, values: Values) =>
     post<Visit>(`/patients/${patientId}/visits`, { visit_date, values }),
   updateVisit: (visitId: number, values: Values) =>

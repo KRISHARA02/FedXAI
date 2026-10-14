@@ -294,7 +294,7 @@ const MonthlySummary: React.FC<{ runs: Run[]; sites: Site[] }> = ({ runs, sites 
   const recent = runs
     .filter((r) => r.status === 'completed' && r.model_version && new Date(r.started_at).getTime() >= since)
     .sort((a, b) => a.started_at.localeCompare(b.started_at));
-  const tasks = (['progression', 'staging'] as Task[]).filter((t) => recent.some((r) => r.config.task === t));
+  const tasks = (['unified', 'progression', 'staging'] as Task[]).filter((t) => recent.some((r) => r.config.task === t));
 
   if (tasks.length === 0) {
     return <div className="card"><p className="muted">No model was trained in the last {MONTH_DAYS} days.</p></div>;
@@ -510,7 +510,7 @@ const ClinicianReports: React.FC = () => {
 
   if (error) return <ErrorNotice error={`Could not load the model report: ${error}`} />;
   if (!versions) return <div className="card"><Loading what="Loading report" /></div>;
-  const active = (['progression', 'staging'] as Task[])
+  const active = (['unified', 'progression', 'staging'] as Task[])
     .map((task) => ({ task, model: versions.find((v) => v.task === task && v.active) }))
     .filter((x): x is { task: Task; model: ModelVersion } => !!x.model);
 

@@ -40,7 +40,7 @@ def test_overdue_task_is_retrained_and_activated(client):
     admin = {"Authorization": f"Bearer {token}"}
 
     assert consortium.run_due() is None  # nothing trained yet, so nothing is due
-    first = wait(client, admin, client.post("/api/consortium/runs", json={"rounds": 2}, headers=admin).json()["run_id"])
+    first = wait(client, admin, client.post("/api/consortium/runs", json={"rounds": 2, "task": "unified"}, headers=admin).json()["run_id"])
     assert first["trigger"] == "manual" and first["model_status"] == "released"
     assert consortium.run_due() is None  # trained just now: not due
 
@@ -63,8 +63,10 @@ def test_overdue_task_is_retrained_and_activated(client):
     overview = client.get("/api/overview", headers=admin).json()
     assert [r["run_id"] for r in overview["recent_runs"][:2]] == [second["run_id"], first["run_id"]]
     assert overview["recent_runs"][0]["sites"][0]["location"]
-    progression = next(s for s in overview["schedule"] if s["task"] == "progression")
-    assert progression["last_run"] == second["run_id"] and progression["next_due_at"]
+    # the monthly cycle trains the single network that replaced the progression and staging models
+    assert [s["task"] for s in overview["schedule"]] == ["unified"]
+    assert overview["schedule"][0]["last_run"] == second["run_id"] and overview["schedule"][0]["next_due_at"]
+    assert second["config"]["task"] == "unified"
 
 
 def test_cycle_falls_on_the_30th():

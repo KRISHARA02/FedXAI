@@ -27,16 +27,42 @@ THRESHOLD_GRID = np.round(np.linspace(0.0, 1.0, 201), 3)  # steps of 0.005
 TARGET_SPECIFICITY = 0.70
 
 
+UNIFIED_PARTS = ("stage", "risk12", "risk24")
+
+
 def identity(task: str) -> dict:
     """Calibration that leaves the model's own probabilities unchanged."""
     if task == "progression":
         return {"method": "platt", "params": [1.0, 0.0]}
+    if task == "unified":  # temperature for the stage head, Platt for each risk horizon
+        return {"method": "unified", "stage": identity("staging"),
+                "risk12": identity("progression"), "risk24": identity("progression")}
     return {"method": "temperature", "params": [1.0]}
 
 
-def apply(logits: np.ndarray, calibration: Optional[dict]) -> np.ndarray:
-    """Calibrated class probabilities, one row per patient."""
+def unified_part(logits: np.ndarray, part: str) -> np.ndarray:
+    """The unified network's logits for one part, in the layout the per-part calibration expects.
+
+    stage: the three stage logits; risk12 / risk24: [0, z] so that Platt's z1 - z0 is the risk logit."""
     z = np.asarray(logits, dtype=float)
+    if part == "stage":
+        return z[:, :3]
+    column = z[:, 3 if part == "risk12" else 4]
+    return np.column_stack([np.zeros(len(z)), column])
+
+
+def apply_risk(logits: np.ndarray, calibration: Optional[dict]) -> np.ndarray:
+    """Unified network: calibrated (p 12 months, p 24 months) per patient; p24 >= p12 always."""
+    p12 = apply(unified_part(logits, "risk12"), calibration and calibration["risk12"])[:, 1]
+    p24 = apply(unified_part(logits, "risk24"), calibration and calibration["risk24"])[:, 1]
+    return np.column_stack([p12, np.maximum(p24, p12)])
+
+
+def apply(logits: np.ndarray, calibration: Optional[dict]) -> np.ndarray:
+    """Calibrated class probabilities, one row per patient (for the unified network: the stage probabilities)."""
+    z = np.asarray(logits, dtype=float)
+    if z.shape[1] == 5:  # unified network: stage head only
+        return apply(unified_part(z, "stage"), calibration and calibration.get("stage"))
     if not calibration:
         return softmax(z, axis=1)
     params = calibration["params"]

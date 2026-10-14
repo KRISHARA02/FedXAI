@@ -35,11 +35,15 @@ import torch
 from ml.data.preprocessing import FeaturePreprocessor
 from ml.evaluation import calibration as calib
 from ml.models.tabular_mlp import TabularMLP
+from ml.models.unified_net import UnifiedNet
 from ml.signing import FederationKeys, SigningError
 
 TASKS = {
     "progression": {"classes": ["sMCI", "pMCI"], "title": "Risk of progressing from mild cognitive impairment to dementia within 24 months"},
     "staging": {"classes": ["CN", "MCI", "AD"], "title": "Current stage (normal cognition, mild cognitive impairment or Alzheimer's dementia)"},
+    # One network for both questions (ml/models/unified_net.py): stage probabilities + 12/24-month dementia risk.
+    "unified": {"classes": ["CN", "MCI", "AD"], "horizons": [12, 24],
+                "title": "Current stage and risk of Alzheimer's dementia within 12 and 24 months"},
 }
 
 DEV_SIGNING_KEY = "fedxai-development-key-change-me"
@@ -89,7 +93,8 @@ class LoadedModel:
         self.reference = np.asarray(artefact["reference_input"], dtype=np.float32)
         self.preprocessor = FeaturePreprocessor.from_dict(artefact["preprocessor"])
         spec = artefact["model"]
-        self.model = TabularMLP(spec["in_features"], spec["num_classes"], spec["hidden"])
+        net = UnifiedNet if spec.get("arch") == UnifiedNet.arch else TabularMLP
+        self.model = net(spec["in_features"], spec["num_classes"], spec["hidden"])
         self.model.load_state_dict({k: torch.tensor(v, dtype=torch.float32) for k, v in artefact["state_dict"].items()})
         self.model.eval()
 
@@ -98,6 +103,12 @@ class LoadedModel:
         with torch.no_grad():
             logits = self.model(torch.from_numpy(np.asarray(inputs, dtype=np.float32))).numpy()
         return calib.apply(logits, self.calibration)
+
+    def predict_risk(self, inputs: np.ndarray) -> np.ndarray:
+        """Unified network only: calibrated risk of dementia within (12, 24) months, one row per input."""
+        with torch.no_grad():
+            logits = self.model(torch.from_numpy(np.asarray(inputs, dtype=np.float32))).numpy()
+        return calib.apply_risk(logits, self.calibration)
 
 
 class ModelRegistry:
@@ -248,7 +259,8 @@ class ModelRegistry:
                 "task": task,
                 "version_id": version_id,
                 "class_names": TASKS[task]["classes"],
-                "model": {"in_features": model.in_features, "num_classes": model.num_classes, "hidden": model.hidden},
+                "model": {"in_features": model.in_features, "num_classes": model.num_classes, "hidden": model.hidden,
+                          **({"arch": model.arch} if getattr(model, "arch", None) else {})},
                 "state_dict": {k: v.detach().cpu().numpy().tolist() for k, v in model.state_dict().items()},
                 "preprocessor": preprocessor.to_dict(),
                 "decision_threshold": decision_threshold,

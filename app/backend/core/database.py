@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS patients (
     consent_ai INTEGER NOT NULL DEFAULT 1,
     consent_training INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
-    created_by TEXT NOT NULL
+    created_by TEXT NOT NULL,
+    hospital_ref TEXT  -- the patient's id in the hospital's FHIR system, when added from it
 );
 CREATE TABLE IF NOT EXISTS visits (
     id INTEGER PRIMARY KEY,
@@ -51,7 +52,9 @@ CREATE TABLE IF NOT EXISTS visits (
     values_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     created_by TEXT NOT NULL,
-    updated_at TEXT
+    updated_at TEXT,
+    vitals_json TEXT,       -- vitals from the hospital (not model inputs)
+    provenance_json TEXT    -- per measurement: hospital source and date
 );
 CREATE TABLE IF NOT EXISTS assessments (
     id INTEGER PRIMARY KEY,
@@ -113,6 +116,14 @@ def init_db() -> None:
             conn.execute("ALTER TABLE patients ADD COLUMN full_name TEXT")
         _migrate_roles(conn)
         _migrate_visit_stage(conn)
+        # hospital data columns, added after the tables they extend
+        if "hospital_ref" not in {row["name"] for row in conn.execute("PRAGMA table_info(patients)")}:
+            conn.execute("ALTER TABLE patients ADD COLUMN hospital_ref TEXT")
+        visit_columns = {row["name"] for row in conn.execute("PRAGMA table_info(visits)")}
+        if "vitals_json" not in visit_columns:
+            conn.execute("ALTER TABLE visits ADD COLUMN vitals_json TEXT")
+        if "provenance_json" not in visit_columns:
+            conn.execute("ALTER TABLE visits ADD COLUMN provenance_json TEXT")
 
 
 def _migrate_visit_stage(conn: sqlite3.Connection) -> None:
