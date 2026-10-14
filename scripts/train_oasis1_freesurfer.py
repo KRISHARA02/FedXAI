@@ -135,9 +135,9 @@ def run(task, X, y, test, classes, log, names):
     log(f"\n## {task}: dev {dev.sum()} patients {np.bincount(y[dev]).tolist()}, "
         f"held-out {test.sum()} patients {np.bincount(y[test]).tolist()} ({'/'.join(classes)})")
     cvres = {(f, n): cv_scores(m, X[dev][:, c], y[dev]) for f, c in sets.items() for n, m in candidates().items()}
-    log("\n| model (5x repeated 5-fold CV on dev) | accuracy | balanced acc | AUC |\n|---|---|---|---|")
-    for n, s in cvres.items():
-        log(f"| {n} | {s['accuracy']:.3f} ± {s['acc_sd']:.3f} | {s['balanced_accuracy']:.3f} | {s['auc']:.3f} |")
+    log("\n| features | model (5x repeated 5-fold CV on dev) | accuracy | balanced acc | AUC |\n|---|---|---|---|---|")
+    for (f, n), s in cvres.items():
+        log(f"| {f} ({len(sets[f])}) | {n} | {s['accuracy']:.3f} ± {s['acc_sd']:.3f} | {s['balanced_accuracy']:.3f} | {s['auc']:.3f} |")
     key = max(cvres, key=lambda k: (cvres[k]["balanced_accuracy"] + cvres[k]["accuracy"], cvres[k]["auc"]))
     cols, best = sets[key[0]], f"{key[1]} on {key[0]} features"
     model = clone(candidates()[key[1]]).fit(X[dev][:, cols], y[dev])
@@ -150,15 +150,44 @@ def run(task, X, y, test, classes, log, names):
     allcv = cv_scores(candidates()[key[1]], X[:, cols], y, reps=10)
     log(f"All {len(y)} patients, 10x repeated 5-fold CV with {best}: accuracy {allcv['accuracy']:.3f} "
         f"± {allcv['acc_sd']:.3f}, balanced accuracy {allcv['balanced_accuracy']:.3f}, AUC {allcv['auc']:.3f}")
-    return best, model, s, cvres[key], allcv, [names[i] for i in cols]
+    # For comparison: the best logistic regression (simplest, explainable per feature).
+    lkey = max((k for k in cvres if k[1].startswith("logreg")),
+               key=lambda k: cvres[k]["balanced_accuracy"] + cvres[k]["accuracy"])
+    lcols = sets[lkey[0]]
+    lmodel = model if lkey == key else clone(candidates()[lkey[1]]).fit(X[dev][:, lcols], y[dev])
+    ls = scores(y[test], lmodel.predict_proba(X[test][:, lcols]))
+    baseline = {"model": f"{lkey[1]} on {lkey[0]} features", "heldout": ls}
+    if lkey != key:
+        log(f"Best logistic regression for comparison ({baseline['model']}): held-out accuracy {ls['accuracy']:.3f}, "
+            f"balanced accuracy {ls['balanced_accuracy']:.3f}, AUC {ls['auc']:.3f}")
+    return best, model, s, cvres[key], allcv, [names[i] for i in cols], baseline
 
 
 def save(model, feats, classes, path):
-    """Plain arrays, no pickle: p(class 1) = sigmoid(((x - mean) / scale) @ coef + intercept)."""
-    sc, lr = model[0], model[-1]
-    assert isinstance(sc, StandardScaler) and isinstance(lr, LogisticRegression), model  # ponytail: logreg only
-    np.savez(path, version=VERSION, mean=sc.mean_, scale=sc.scale_, coef=lr.coef_, intercept=lr.intercept_,
-             features=np.array(feats), classes=np.array(classes))
+    """No pickle. Logistic regression -> <path>.npz as plain arrays
+    (p(class 1) = sigmoid(((x - mean) / scale) @ coef + intercept)); any other model -> <path>.skops. Returns the file."""
+    meta = {"version": VERSION, "features": list(feats), "classes": list(classes)}
+    if hasattr(model, "steps") and isinstance(model[-1], LogisticRegression) and len(model.steps) == 2:
+        sc, lr = model[0], model[-1]
+        np.savez(path.with_suffix(".npz"), mean=sc.mean_, scale=sc.scale_, coef=lr.coef_, intercept=lr.intercept_,
+                 **{k: np.array(v) for k, v in meta.items()})
+        return path.with_suffix(".npz")
+    import skops.io as sio
+    sio.dump({"model": model} | meta, path.with_suffix(".skops"))
+    p = path.with_suffix(".skops")
+    assert np.allclose(load_model(p)["model"].predict_proba(np.zeros((1, len(feats)))),
+                       model.predict_proba(np.zeros((1, len(feats)))))  # round trip
+    return p
+
+
+def load_model(path):
+    """Load a .skops model, trusting only scikit-learn and NumPy types (refuses anything else in the file)."""
+    import skops.io as sio
+    types = sio.get_untrusted_types(file=path)
+    bad = [t for t in types if not t.startswith(("sklearn.", "numpy."))]
+    if bad:
+        raise ValueError(f"{path}: refusing to load untrusted types {bad}")
+    return sio.load(path, trusted=types)
 
 
 def main(stats_dir, csv_path):
@@ -166,7 +195,7 @@ def main(stats_dir, csv_path):
     test = np.array([s.rsplit("_", 1)[0] in heldout_subjects() for s in subj])  # OAS1_0001_MR1 -> OAS1_0001
     lines = []
     log = lambda s: (print(s, flush=True), lines.append(s))
-    log(f"# OASIS-1 FreeSurfer model: accuracy report\n\n{len(subj)} patients with CDR, {X.shape[1]} features "
+    log(f"# OASIS-1 FreeSurfer model v{VERSION}: accuracy report\n\nTrained {date.today()}. {len(subj)} patients with CDR, {X.shape[1]} features "
         f"(aseg volumes / ICV, aparc thickness, grey volume and area per region, age, sex). Held-out: "
         f"{test.sum()} of the {len(heldout_subjects())} earlier OASIS-1 test patients (the rest have no FreeSurfer "
         f"output in the release).")
@@ -185,10 +214,10 @@ def main(stats_dir, csv_path):
     ]:
         r = np.ones(len(y), bool) if rows is None else rows
         nm = names + (["mmse"] if XX.shape[1] > len(names) else [])
-        best, model, s, cvs, allcv, feats = run(task, XX[r], y[r], test[r], cls, log, nm)
-        summary[key] = {"model": best, "heldout": s, "dev_cv": cvs, "all_cv": allcv}
+        best, model, s, cvs, allcv, feats, baseline = run(task, XX[r], y[r], test[r], cls, log, nm)
+        summary[key] = {"model": best, "heldout": s, "dev_cv": cvs, "all_cv": allcv, "logreg_baseline": baseline}
         if key in ("binary_mri", "cn_vs_ad_mri"):
-            save(model, feats, cls, OUT / f"model_{key}.npz")
+            summary[key]["file"] = save(model, feats, cls, OUT / f"model_{key}").name
     (OUT / "summary.json").write_text(json.dumps({"version": VERSION, "trained": str(date.today())} | summary, indent=2))
     head = ["## Summary\n", "| task | model | held-out accuracy | held-out balanced acc | held-out AUC "
             "| all-patient CV accuracy |", "|---|---|---|---|---|---|"]

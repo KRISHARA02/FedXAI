@@ -113,10 +113,9 @@ def main(csv_dir, stats_dir, oasis_csv):
         ("CN vs impaired (MCI + AD)", y >= 0, (y > 0).astype(int), ["CN", "Impaired"], "cn_vs_impaired"),
         ("CN / MCI / AD", y >= 0, y, ["CN", "MCI", "AD"], "3class"),
     ]:
-        best, model, s, cvs, allcv, feats = run(task, X[keep], yy[keep], test[keep], cls, log, names)
-        summary[key] = {"model": best, "heldout": s, "dev_cv": cvs, "all_cv": allcv}
-        if best.startswith("logreg"):
-            save(model, feats, cls, OUT / f"model_{key}.npz")
+        best, model, s, cvs, allcv, feats, baseline = run(task, X[keep], yy[keep], test[keep], cls, log, names)
+        summary[key] = {"model": best, "heldout": s, "dev_cv": cvs, "all_cv": allcv, "logreg_baseline": baseline}
+        summary[key]["file"] = save(model, feats, cls, OUT / f"model_{key}").name
     summary["transfer_to_oasis1"] = transfer(csv_dir, stats_dir, oasis_csv, log)
     (OUT / "summary.json").write_text(json.dumps({"version": VERSION, "trained": str(date.today())} | summary,
                                                  indent=2))
@@ -125,7 +124,13 @@ def main(csv_dir, stats_dir, oasis_csv):
     head += [f"| {k} | {v['model']} | {v['heldout']['accuracy']:.3f} | {v['heldout']['balanced_accuracy']:.3f} "
              f"| {v['heldout']['auc']:.3f} | {v['all_cv']['accuracy']:.3f} ± {v['all_cv']['acc_sd']:.3f} |"
              for k, v in summary.items() if k != "transfer_to_oasis1"]
-    tail = ["\n## Limitations\n",
+    head += ["\nThe saved model per task is the one chosen by CV (file in models/adni_freesurfer/). For comparison, "
+             "the best logistic regression on the same held-out patients:\n",
+             "| task | model | held-out accuracy | held-out balanced acc | held-out AUC |", "|---|---|---|---|---|"]
+    head += [f"| {k} | {v['logreg_baseline']['model']} | {v['logreg_baseline']['heldout']['accuracy']:.3f} "
+             f"| {v['logreg_baseline']['heldout']['balanced_accuracy']:.3f} | {v['logreg_baseline']['heldout']['auc']:.3f} |"
+             for k, v in summary.items() if k != "transfer_to_oasis1"]
+    tail =["\n## Limitations\n",
             "- ComBat harmonisation was fitted by ADSP-PHC on all ADNI scans, test patients included; the raw "
             "(un-harmonised) transfer table above is free of that.",
             "- ADNI diagnoses come from clinical assessment that includes cognitive tests, so MCI vs CN is partly "

@@ -95,7 +95,8 @@ def list_patients(search: str = "") -> List[dict]:
         rows = conn.execute(
             """
             SELECT p.*, COUNT(DISTINCT v.id) AS visit_count, MAX(v.visit_date) AS last_visit,
-                   (SELECT clinical_stage FROM visits WHERE patient_id = p.id ORDER BY visit_date DESC LIMIT 1) AS stage,
+                   (SELECT json_extract(result_json, '$.results.staging.category') FROM assessments
+                    WHERE patient_id = p.id ORDER BY created_at DESC, id DESC LIMIT 1) AS stage,
                    (SELECT MAX(created_at) FROM assessments WHERE patient_id = p.id) AS last_assessed
             FROM patients p LEFT JOIN visits v ON v.patient_id = p.id
             WHERE p.patient_code LIKE ? OR p.full_name LIKE ?
@@ -145,27 +146,27 @@ def get_patient(patient_id: int, user: dict, log_access: bool = True) -> dict:
     return result
 
 
-def add_visit(patient_id: int, visit_date: str, clinical_stage: str, values: dict, user: dict) -> dict:
+def add_visit(patient_id: int, visit_date: str, values: dict, user: dict) -> dict:
     clean = validate_values(values)
     with get_connection() as conn:
         if conn.execute("SELECT 1 FROM patients WHERE id = ?", (patient_id,)).fetchone() is None:
             raise NotFound(f"Patient {patient_id} not found")
         cur = conn.execute(
-            "INSERT INTO visits (patient_id, visit_date, clinical_stage, values_json, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)",
-            (patient_id, visit_date, clinical_stage, json.dumps(clean), _now(), user["username"]),
+            "INSERT INTO visits (patient_id, visit_date, values_json, created_at, created_by) VALUES (?, ?, ?, ?, ?)",
+            (patient_id, visit_date, json.dumps(clean), _now(), user["username"]),
         )
         visit_id = cur.lastrowid
     audit.record(user["username"], "visit_created", f"visit:{visit_id}", patient_id=patient_id)
     return get_visit(visit_id)
 
 
-def update_visit(visit_id: int, clinical_stage: str, values: dict, user: dict) -> dict:
+def update_visit(visit_id: int, values: dict, user: dict) -> dict:
     """Correct a visit's values. Earlier assessments keep the inputs they were computed from."""
     clean = validate_values(values)
     with get_connection() as conn:
         cur = conn.execute(
-            "UPDATE visits SET clinical_stage = ?, values_json = ?, updated_at = ? WHERE id = ?",
-            (clinical_stage, json.dumps(clean), _now(), visit_id),
+            "UPDATE visits SET values_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(clean), _now(), visit_id),
         )
         if cur.rowcount == 0:
             raise NotFound(f"Visit {visit_id} not found")
@@ -205,8 +206,8 @@ def _explain(model: LoadedModel, record: dict) -> dict:
         # Distance of the estimate from the operating threshold: 0 on the threshold, 1 at 0% or 100%.
         t = model.threshold
         confidence = (risk - t) / (1 - t) if elevated else (t - risk) / t
-        headline = ("Mild cognitive impairment: higher risk of progressing to Alzheimer's dementia within 24 months" if elevated
-                    else "Mild cognitive impairment: lower risk of progressing to Alzheimer's dementia within 24 months")
+        headline = ("Higher risk of progressing to Alzheimer's dementia within 24 months" if elevated
+                    else "Lower risk of progressing to Alzheimer's dementia within 24 months")
         category = "elevated" if elevated else "lower"
     else:
         target = int(np.argmax(probs))
@@ -254,15 +255,21 @@ def run_assessment(visit_id: int, user: dict, override_values: Optional[dict] = 
     record = _record_for(patient, visit, values)
     reg = registry()
     results, notes = {}, []
-    for task in ("progression", "staging"):
+    # Staging first: the estimated stage decides whether a progression risk is meaningful. The clinician
+    # records measurements only, never a diagnosis.
+    for task in ("staging", "progression"):
         entry = reg.active(task)
         if entry is None:
             title = TASKS[task]["title"]
             notes.append(f"No active model on this node for {title[0].lower()}{title[1:]}.")
             continue
-        if task == "progression" and visit["clinical_stage"] != "MCI":
-            notes.append("The progression model applies only to patients with a recorded MCI diagnosis.")
+        stage = results.get("staging", {}).get("category")
+        if task == "progression" and stage == "AD":
+            notes.append("No progression risk is given: the most likely current stage is Alzheimer's dementia.")
             continue
+        if task == "progression" and stage == "CN":
+            notes.append("The most likely current stage is cognitively normal; the progression model was trained on "
+                         "patients with mild cognitive impairment, so its risk is indicative only.")
         try:
             model = load_model(entry)
         except KeyUnavailableError as exc:  # this node cannot check signatures: a setup problem, not a faulty model
@@ -394,6 +401,9 @@ def render_report(assessment_id: int, user: dict) -> str:
             side = "above" if res["risk"] >= res["decision_threshold"] else "below"
             risk = (f"<p><b>Estimated probability of progression within 24 months:</b> {res['risk']:.0%} "
                     f"({side} the model's decision threshold of {res['decision_threshold']:.0%})</p>")
+        if res["task"] == "staging":
+            risk = ("<p><b>Estimated stage:</b> " + " &middot; ".join(
+                f"{e(STAGE_NAMES[k])} {p:.0%}" for k, p in res["probabilities"].items()) + "</p>")
         total = len(res["contributions"])
         sections.append(f"""
         <h2>{e(res['task_title'])}</h2>
@@ -426,8 +436,9 @@ def render_report(assessment_id: int, user: dict) -> str:
 <p class="muted">Assessment #{assessment_id} &middot; created {e(assessment['created_at'])} by {e(assessment['created_by'])}
  &middot; node {e(settings.NODE_SITE_ID)}</p>
 <p><b>Patient code:</b> {e(patient['patient_code'])} &middot; <b>Name:</b> {e(patient['full_name'] or '-')} &middot; <b>Age:</b> {int(visit['visit_date'][:4]) - patient['birth_year']} &middot; <b>Sex:</b> {'male' if patient['sex'] else 'female'} &middot; <b>Education:</b> {patient['education_years']:g} years</p>
-<p><b>Visit:</b> {e(visit['visit_date'])} &middot; recorded stage {e(visit['clinical_stage'])}</p>
+<p><b>Visit:</b> {e(visit['visit_date'])}</p>
 {''.join(sections)}
+{''.join(f'<p class="muted">{e(n)}</p>' for n in assessment["result"].get("notes", []))}
 <h2>Measurements used</h2>
 <table><tr><th>Measurement</th><th>Value</th><th>Unit</th></tr>{measured}</table>
 <p><b>Clinician review:</b> {e(feedback)}{(' - ' + e(assessment['feedback_note'])) if assessment['feedback_note'] else ''}</p>

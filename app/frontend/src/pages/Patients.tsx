@@ -38,7 +38,7 @@ export const PatientsPage: React.FC<{ onOpen: (id: number) => void }> = ({ onOpe
             <thead>
               <tr>
                 <th>Patient code</th><th>Patient name</th><th className="num">Age</th><th>Sex</th><th className="num">Education</th>
-                <th>Recorded stage</th><th className="num">Visits</th><th>Last visit</th><th>Last assessed</th>
+                <th>Estimated stage</th><th className="num">Visits</th><th>Last visit</th><th>Last assessed</th>
               </tr>
             </thead>
             <tbody>

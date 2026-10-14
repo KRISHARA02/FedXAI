@@ -44,7 +44,6 @@ export interface Visit {
   id: number;
   patient_id: number;
   visit_date: string;
-  clinical_stage: Stage;
   values: Values;
   created_by: string;
   updated_at: string | null;

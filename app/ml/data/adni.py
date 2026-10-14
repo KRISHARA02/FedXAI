@@ -106,17 +106,19 @@ def baseline_visits(adni_dir: str) -> pd.DataFrame:
     })
 
 
-def conversion_labels(adni_dir: str, base: pd.DataFrame) -> pd.Series:
-    """24-month MCI-to-dementia label per RID (NaN when not MCI or follow-up is too short)."""
+def conversion_labels(adni_dir: str, base: pd.DataFrame, months: int = FOLLOW_UP_MONTHS,
+                      stages=("MCI",)) -> pd.Series:
+    """`months`-month conversion-to-dementia label per RID for baseline `stages`
+    (NaN for other stages or when follow-up is too short)."""
     dx = _read(adni_dir, "DXSUM").dropna(subset=["DIAGNOSIS"])
     dx = dx.assign(month=_visit_month(dx["VISCODE2"])).dropna(subset=["month"])
-    mci = set(base.loc[base["diagnosis"] == "MCI", "rid"])
+    eligible = set(base.loc[base["diagnosis"].isin(stages), "rid"])
     labels = {}
-    for rid, visits in dx[dx["RID"].isin(mci)].groupby("RID"):
-        window = visits[visits["month"] <= FOLLOW_UP_MONTHS]
+    for rid, visits in dx[dx["RID"].isin(eligible)].groupby("RID"):
+        window = visits[visits["month"] <= months]
         if (window["DIAGNOSIS"] == "Dementia").any():
             labels[int(rid)] = 1.0
-        elif (visits["month"] >= FOLLOW_UP_MONTHS).any():
+        elif (visits["month"] >= months).any():
             labels[int(rid)] = 0.0
     return base["rid"].map(labels)
 

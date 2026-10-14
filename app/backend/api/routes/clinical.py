@@ -29,12 +29,10 @@ class PatientIn(BaseModel):
 
 class VisitIn(BaseModel):
     visit_date: date
-    clinical_stage: Literal["CN", "MCI", "AD"]
     values: Dict[str, Optional[float]] = Field(default_factory=dict)
 
 
 class VisitUpdate(BaseModel):
-    clinical_stage: Literal["CN", "MCI", "AD"]
     values: Dict[str, Optional[float]]
 
 
@@ -91,12 +89,12 @@ def get_patient(patient_id: int, user: dict = Depends(require_node_clinician)):
 
 @router.post("/patients/{patient_id}/visits", status_code=status.HTTP_201_CREATED)
 def add_visit(patient_id: int, body: VisitIn, user: dict = Depends(require_node_clinician)):
-    return _handle(svc.add_visit, patient_id, body.visit_date.isoformat(), body.clinical_stage, body.values, user)
+    return _handle(svc.add_visit, patient_id, body.visit_date.isoformat(), body.values, user)
 
 
 @router.put("/visits/{visit_id}")
 def update_visit(visit_id: int, body: VisitUpdate, user: dict = Depends(require_node_clinician)):
-    return _handle(svc.update_visit, visit_id, body.clinical_stage, body.values, user)
+    return _handle(svc.update_visit, visit_id, body.values, user)
 
 
 @router.get("/visits/{visit_id}/scans")
