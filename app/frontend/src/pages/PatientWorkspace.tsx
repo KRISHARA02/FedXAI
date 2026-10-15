@@ -474,7 +474,7 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
                                                                        preview={Boolean(preview)} full onViewData={() => setSection('clinical')} />}
                 {shown.results.staging && (
                   <div className={shown.results.progression ? 'well' : ''}>
-                    {shown.results.progression && <div className="small muted">Staging model (pipeline check)</div>}
+                    {shown.results.progression && <div className="small muted">Current stage: what influenced it</div>}
                     <StagingPanel result={shown.results.staging} />
                   </div>
                 )}

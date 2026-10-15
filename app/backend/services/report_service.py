@@ -143,12 +143,12 @@ def site_report(user: dict) -> dict:
     }
 
 
-LIMITATIONS = [
+LIMITATIONS = [  # shown to clinicians: plain clinical language, no model or software terms
     "Research prototype: the estimate supports, and does not replace, clinical judgement.",
-    "Trained on ADNI research participants or synthetic records; performance in routine clinical populations is not established.",
-    "The progression model applies only to patients with a recorded MCI diagnosis.",
-    "SHAP values describe what the model weighted, not medical causation.",
-    "Assessments with too many missing values are refused rather than estimated.",
+    "Learned from research participants (ADNI) or synthetic records; how well it works in routine clinical practice is not yet established.",
+    "The 12- and 24-month risk is meant for patients who are not demented yet; it is not shown when Alzheimer's dementia is the most likely stage.",
+    "The explanation shows which findings moved this patient's estimate; it does not show what caused the disease.",
+    "If too many results are missing, the tool gives no estimate rather than a guess.",
 ]
 
 
@@ -170,6 +170,7 @@ def clinical_report(user: dict) -> dict:
         }})
     return {"generated_at": _now().isoformat(timespec="seconds"), "node": settings.NODE_SITE_ID, "models": models,
             "limitations": LIMITATIONS,
-            "explanations": "Each assessment shows how much each measurement moved the estimate compared with the "
-                            "consortium-average patient (SHAP values). Contributions add up to the difference between "
-                            "this patient's estimate and the average; an assessment without a valid explanation is not shown."}
+            "explanations": "For each assessment the tool shows which findings raised or lowered this patient's estimate, "
+                            "and by how many percentage points, compared with an average patient. Together they add up to "
+                            "the difference between this patient's estimate and the average. If this explanation cannot be "
+                            "produced, no estimate is shown."}

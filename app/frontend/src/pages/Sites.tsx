@@ -399,7 +399,7 @@ const HospitalSite: React.FC<{ siteId: string }> = ({ siteId }) => {
           <div className="stat-hint">{site.agent?.last_heartbeat ? `Last heartbeat ${dateTime(site.agent.last_heartbeat)}` : 'Agent has not reported recently.'}</div></div>
         <div className="stat"><div className="stat-label">Data readiness</div><div className="stat-value"><ReadinessBadge status={site.local_checks?.readiness.status ?? beat?.data_readiness_status} /></div></div>
         <div className="stat"><div className="stat-label">Training participation</div><div className="stat-value"><ParticipationBadge participation={site.participation} skipping={!!site.skip_next_round} /></div></div>
-        <div className="stat"><div className="stat-label">Model in use</div><div className="stat-value mono" style={{ fontSize: '0.95rem' }}>{beat?.current_model_version?.progression || 'none'}</div>
+        <div className="stat"><div className="stat-label">Model in use</div><div className="stat-value mono" style={{ fontSize: '0.95rem' }}>{beat?.current_model_version?.unified || beat?.current_model_version?.progression || 'none'}</div>
           <div className="stat-hint">{site.last_successful_training ? `Last trained ${date(site.last_successful_training)}` : 'Not trained yet'}</div></div>
       </div>
 
