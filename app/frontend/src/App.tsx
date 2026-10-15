@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Boxes, Brain, ClipboardCheck, Cpu, FileText, Home, Network, Server, Users } from 'lucide-react';
+import { Activity, Boxes, Brain, ClipboardCheck, Cpu, FileText, Home, Network, Server, UserCog, Users } from 'lucide-react';
 import { api, session } from './services/api';
 import { Role, User } from './types';
 import { Login } from './pages/Login';
@@ -13,15 +13,17 @@ import { GeneralModelPage } from './pages/GeneralModel';
 import { SitesPage } from './pages/Sites';
 import { ModelVersionsPage } from './pages/ModelVersions';
 import { ReportsPage } from './pages/Reports';
+import { AccountsPage } from './pages/Accounts';
 import { Avatar } from './components/Clinical';
 
-export type Page = 'overview' | 'patients' | 'assessments' | 'training' | 'general' | 'sites' | 'models' | 'reports';
+export type Page = 'overview' | 'patients' | 'assessments' | 'training' | 'general' | 'sites' | 'models' | 'reports' | 'accounts';
 
 const ADMIN_NAV: Array<{ id: Page; label: string; icon: React.ReactNode }> = [
   { id: 'overview', label: 'Overview', icon: <Activity size={15} /> },
   { id: 'training', label: 'Federated training', icon: <Network size={15} /> },
   { id: 'general', label: 'General model training', icon: <Cpu size={15} /> },
   { id: 'sites', label: 'Sites', icon: <Server size={15} /> },
+  { id: 'accounts', label: 'Platform access', icon: <UserCog size={15} /> },
   { id: 'models', label: 'Model versions', icon: <Boxes size={15} /> },
   { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
 ];
@@ -30,6 +32,7 @@ const ADMIN_NAV: Array<{ id: Page; label: string; icon: React.ReactNode }> = [
 // and its reports. Training, activation and the other hospitals stay with the super administrator.
 const HOSPITAL_ADMIN_NAV: typeof ADMIN_NAV = [
   { id: 'sites', label: 'Hospital operations', icon: <Server size={15} /> },
+  { id: 'accounts', label: 'Doctors', icon: <UserCog size={15} /> },
   { id: 'models', label: 'Model versions', icon: <Boxes size={15} /> },
   { id: 'reports', label: 'Reports', icon: <FileText size={15} /> },
 ];
@@ -80,6 +83,7 @@ export const App: React.FC = () => {
   if (isHospitalAdmin) {
     content = page === 'models' ? <ModelVersionsPage isAdmin={false} user={user} />
       : page === 'reports' ? <ReportsPage user={user} />
+      : page === 'accounts' ? <AccountsPage user={user} />
       : <SitesPage isAdmin={false} user={user} />;
   } else if (page === 'patients' && patientId !== null && !isAdmin) {
     content = <PatientWorkspace patientId={patientId} onBack={() => setPatientId(null)} />;
@@ -97,6 +101,8 @@ export const App: React.FC = () => {
     content = <GeneralModelPage onNavigate={navigate} />;
   } else if (page === 'sites' && isAdmin) {
     content = <SitesPage isAdmin={isAdmin} user={user} />;
+  } else if (page === 'accounts' && isAdmin) {
+    content = <AccountsPage user={user} />;
   } else if (page === 'models' && isAdmin) {
     content = <ModelVersionsPage isAdmin={isAdmin} user={user} />;
   } else if (page === 'reports' && isAdmin) {

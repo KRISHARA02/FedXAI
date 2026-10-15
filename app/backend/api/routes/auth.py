@@ -36,7 +36,7 @@ def _locked(username: str) -> bool:
 
 @router.post("/login", summary="Sign in to the clinical node with a local account")
 def login(request: LoginRequest, response: Response):
-    username = request.username.strip()[:64]
+    username = request.username.strip().lower()[:64]  # emails are stored lower-case
     if _locked(username):
         audit.record(username, "login_locked")
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,

@@ -60,7 +60,7 @@ export const Login: React.FC<{ onSignedIn: (user: User) => void }> = ({ onSigned
           </div>
           <form className="stack" onSubmit={submit}>
             <label className="field">
-              Username
+              Email or username
               <span className="input-icon">
                 <UserIcon size={15} />
                 <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus required autoComplete="username" />

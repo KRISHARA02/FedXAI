@@ -18,7 +18,7 @@ FedXAI supports your judgement. It is not a diagnosis, and the decision is alway
 ## 2. Signing in and out
 
 1. Open the FedXAI address your hospital gave you.
-2. Enter your username and password, then press **Sign in**.
+2. Enter the email and password your hospital administrator gave you, then press **Sign in**. If you forget the password, ask your hospital administrator to set a new one.
 3. To leave, press **Sign out** at the top right. Close the browser tab when you use a shared computer.
 
 You only ever see the patients of your own hospital.

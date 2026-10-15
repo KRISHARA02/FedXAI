@@ -1,4 +1,5 @@
 import {
+  Account,
   ActivationCheck,
   ClinicalReport,
   FederationPolicy,
@@ -189,6 +190,12 @@ export const api = {
     post<{ revoked: ModelVersion; restored: ModelVersion | null }>(`/model-versions/${versionId}/revoke`, { reason }),
   rollback: (task: Task, reason: string) =>
     post<{ withdrawn: ModelVersion; restored: ModelVersion | null }>(`/model-versions/rollback/${task}`, { reason }),
+
+  accounts: () => request<{ hospitals: Record<string, string>; accounts: Account[] }>('/users'),
+  createAccount: (body: { email: string; full_name: string; password: string; role: Account['role']; hospital_id?: string }) =>
+    post<Account>('/users', body),
+  changeAccount: (id: number, changes: { active?: boolean; password?: string }) =>
+    request<Account>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),
 
   audit: (limit = 200) => request<AuditEntry[]>(`/audit?limit=${limit}`),
   verifyAudit: () => request<{ intact: boolean; entries: number; first_broken_id: number | null }>('/audit/verify'),

@@ -17,7 +17,7 @@ You **never** see patient records; no screen shows them to you. Each hospital's 
 
 ## 2. Signing in
 
-Open the FedXAI address, enter your username and password and press **Sign in**. You land on **Overview**. Press **Sign out** when you finish.
+Open the FedXAI address, enter your username (or email) and password and press **Sign in**. You land on **Overview**. Press **Sign out** when you finish.
 
 ## 3. Your menu
 
@@ -27,6 +27,7 @@ Open the FedXAI address, enter your username and password and press **Sign in**.
 | **Federated training** | The hospitals in the monthly training, how a round works, adding or removing a hospital |
 | **General model training** | The history of every training cycle, downloadable |
 | **Sites** | Every hospital's status, the network's rules, disabling and enabling hospitals |
+| **Platform access** | Who can sign in at each hospital: add or remove hospital administrators and doctors |
 | **Model versions** | Every version of the tool: checks, activation, rollback, revocation |
 | **Reports** | Network reports, training run reports and the audit log |
 
@@ -47,7 +48,7 @@ Open the FedXAI address, enter your username and password and press **Sign in**.
 - **How one round works**: an illustrated explanation of what is sent to the network and what stays at the hospital. Useful when explaining FedXAI to hospital management.
 - **Monthly training cycle**: when the last cycle ran and when the next is due.
 
-Training runs on its own every month (see section 10). The **Start federated training** shortcut opens this page; an extra, unscheduled run is started by the platform team.
+Training runs on its own every month (see section 11). The **Start federated training** shortcut opens this page; an extra, unscheduled run is started by the platform team.
 
 ## 6. General model training
 
@@ -72,7 +73,18 @@ The top strip counts Site Agents online, hospitals ready for training, hospitals
 
 Press **Save policy** or **Cancel**. The Site Agent rules and drift alert limits are shown for reference.
 
-## 8. Model versions
+## 8. Platform access
+
+This page lists, hospital by hospital, everyone who can sign in: each person's name, email (their user ID), role, whether access is allowed, who added them and when they last signed in.
+
+- **Add someone**: choose the hospital and the role (**Doctor** or **Hospital administrator**), type the full name, the email and a password of at least 10 characters, then press **Give access**. Give the person their email and password yourself.
+- **Remove access**: the person is signed out at once and can no longer sign in. Their records and history are kept, and **Restore access** lets them back in with the same password.
+- **New password**: sets a new password when someone forgot theirs.
+- To add a new hospital, use **Sites** first; it then appears here.
+
+Passwords are stored encrypted. Nobody, the super administrator included, can see a password after it is set; set a new one instead. Each hospital's administrator manages that hospital's doctors too, but sees only their own hospital.
+
+## 9. Model versions
 
 There is one card per kind of tool: **Single network** (stage and 12/24-month risk, the one doctors use) and the older progression and staging models.
 
@@ -96,14 +108,14 @@ Buttons:
 
 Doctors see results only when a version is active. If no version is active their screen says assessments are unavailable.
 
-## 9. Reports
+## 10. Reports
 
 Two tabs:
 
 - **Federation overview**: hospitals and Site Agent health, recent training runs, revocations, aggregate performance, privacy and release gate for the latest run of each tool, and the audit chain status.
 - **Training runs and audit**: pick a run to see its report in five parts: 1 Training summary, 2 Performance by site, 3 Privacy and security, 4 Release gate, 5 Audit events. **Download JSON** saves the full run report. The **Audit log** lists every action; **Verify chain** checks that no entry was changed or removed.
 
-## 10. Monthly cycle and version names
+## 11. Monthly cycle and version names
 
 - Training runs on the **30th of each month** (the last day in February).
 - Only hospitals that are participating and whose data passed the readiness checks take part.
@@ -112,7 +124,7 @@ Two tabs:
 - If the policy allows, a released monthly version is switched on automatically; otherwise it waits for your **Request activation**.
 - If a version fails at a hospital, that hospital's Site Agent switches back to the previous version by itself (unless the hospital paused automation) and records why.
 
-## 11. Privacy and safety controls in plain words
+## 12. Privacy and safety controls in plain words
 
 | Control | What it does |
 |---|---|
@@ -122,7 +134,7 @@ Two tabs:
 | Release gate | A new version must not get worse at any hospital. |
 | Audit log | A tamper-evident record of every action by every person and agent. |
 
-## 12. Common problems and what to do
+## 13. Common problems and what to do
 
 | What you see | What to do |
 |---|---|
@@ -134,7 +146,7 @@ Two tabs:
 | Doctors report wrong results after an update | **Roll back** the active version with a reason, then investigate. **Revoke** it if it must never return. |
 | Audit chain not intact | Treat as a security incident: contact the platform team. |
 
-## 13. Glossary
+## 14. Glossary
 
 | Term | Meaning |
 |---|---|

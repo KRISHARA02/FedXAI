@@ -28,11 +28,12 @@ PERMISSIONS: Dict[str, FrozenSet[str]] = {
         "hospital:create", "hospital:disable", "hospital:view_all", "federation:view", "federation:policy",
         "training:start", "training:view_all", "model:view_global", "model:activate", "model:rollback",
         "model:revoke", "report:view_global", "audit:view_global", "agent:view_all",
+        "user:view_all", "user:manage_admins",
     }),
     "HOSPITAL_ADMIN": frozenset({
         "hospital:view_self", "agent:view_self", "agent:manage_self", "training:view_self",
         "training:participate_self", "training:pause_self", "model:view_self", "model:evaluate_self",
-        "report:view_self", "audit:view_self",
+        "report:view_self", "audit:view_self", "user:manage_self",
     }),
     "CLINICIAN": frozenset({
         "patient:view_self", "assessment:create", "assessment:view_self", "explanation:view",
