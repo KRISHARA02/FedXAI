@@ -21,7 +21,7 @@ You do **not**:
 
 ## 2. Signing in
 
-1. Open the FedXAI address and enter your username and password.
+1. Open the FedXAI address and enter your username (or email) and password.
 2. You land on **Hospital operations** for your hospital. Your name, role and hospital are shown at the top right.
 3. Press **Sign out** when you finish.
 
@@ -30,6 +30,7 @@ You do **not**:
 | Menu item | What it is for |
 |---|---|
 | **Hospital operations** | Your hospital's Site Agent, data checks, drift monitoring and training participation |
+| **Doctors** | The doctors of your hospital who can sign in: add them, remove them, set a new password |
 | **Model versions** | Which version is in use at your hospital and how each version did on your patients |
 | **Reports** | Your hospital's training history, data checks, Site Agent activity and audit events |
 
@@ -86,7 +87,18 @@ If a check **blocks training**, your hospital is left out of training until it i
 - **Drift alert**: the table shows which result changed and by how much. Talk to the clinical team and your IT or radiology team. Drift never changes the tool by itself; people decide whether to retrain or roll back.
 - **No baseline yet**: drift is measured from your hospital's first training onwards.
 
-## 5. Model versions
+## 5. Doctors
+
+This page lists the doctors of your hospital who can sign in: name, email (their user ID), whether access is allowed, who added them and when they last signed in.
+
+1. To give a doctor access, type their full name, their email and a password of at least 10 characters, then press **Give access**.
+2. Give the doctor their email and password yourself. They sign in with them on the normal sign-in page.
+3. **Remove access** signs the doctor out at once and stops them signing in. Their patients and history are kept; **Restore access** lets them back in.
+4. **New password** sets a new password when a doctor forgot theirs.
+
+Passwords are stored encrypted: nobody can see one after it is set, not you and not the super administrator. You see and manage only your own hospital's doctors. The super administrator sees every hospital's list and can also add or remove doctors and hospital administrators.
+
+## 6. Model versions
 
 **Deployed at your hospital** shows the version doctors use now and when it was switched on.
 
@@ -106,7 +118,7 @@ The table **Versions and your hospital's evaluation** lists every version with:
 
 Versions are switched on, rolled back or revoked by the super administrator. If a version performs poorly at your hospital, tell the super administrator and quote the version name.
 
-## 6. Reports
+## 7. Reports
 
 - **Local training**: every training run your hospital was asked to join, your hospital's result, the result your hospital would have had training alone, and the combined result.
 - **Data readiness and drift**: the latest checks.
@@ -114,7 +126,7 @@ Versions are switched on, rolled back or revoked by the super administrator. If 
 - **Site Agent activity**: what the agent did and when.
 - **Local audit events**: actions by your staff, by your Site Agent, and actions about your hospital. Every pause, skip, confirmation and version change is recorded here.
 
-## 7. The monthly training cycle
+## 8. The monthly training cycle
 
 On the 30th of each month (28th or 29th in February) the network trains a new version:
 
@@ -127,7 +139,7 @@ Versions are named by the network in order (for example unified-v1.3, then unifi
 
 If a new version fails to work at your hospital, the Site Agent switches back to the previous version by itself (unless automation is paused) and records why.
 
-## 8. Common problems and what to do
+## 9. Common problems and what to do
 
 | What you see | What to do |
 |---|---|
@@ -138,7 +150,7 @@ If a new version fails to work at your hospital, the Site Agent switches back to
 | Doctors say "Assessments are unavailable" | No version is switched on yet. Contact the super administrator. |
 | Doctors report odd results | Collect the version name and patient details from the doctor, check drift and readiness, and report to the super administrator. |
 
-## 9. Glossary
+## 10. Glossary
 
 | Term | Meaning |
 |---|---|

@@ -16,6 +16,7 @@ from backend.api.routes import (
     model_versions_router,
     overview_router,
     reports_router,
+    users_router,
     health_router,
 )
 from backend.core import audit, settings
@@ -146,6 +147,7 @@ app.include_router(model_versions_router, prefix=f"{settings.API_PREFIX}/model-v
 app.include_router(audit_router, prefix=f"{settings.API_PREFIX}/audit", tags=["Audit log"])
 app.include_router(reports_router, prefix=f"{settings.API_PREFIX}/reports", tags=["Reports"])
 
+app.include_router(users_router, prefix=settings.API_PREFIX, tags=["Accounts"])
 app.include_router(auth_router, prefix=settings.API_PREFIX, tags=["Authentication"])
 app.include_router(health_router, prefix=settings.API_PREFIX, tags=["Health"])
 

@@ -124,6 +124,9 @@ def init_db() -> None:
             conn.execute("ALTER TABLE visits ADD COLUMN vitals_json TEXT")
         if "provenance_json" not in visit_columns:
             conn.execute("ALTER TABLE visits ADD COLUMN provenance_json TEXT")
+        # who gave an account its access (a hospital or super administrator); NULL for seeded accounts
+        if "created_by" not in {row["name"] for row in conn.execute("PRAGMA table_info(users)")}:
+            conn.execute("ALTER TABLE users ADD COLUMN created_by TEXT")
 
 
 def _migrate_visit_stage(conn: sqlite3.Connection) -> None:

@@ -14,6 +14,20 @@ export interface User {
   permissions: string[];
 }
 
+/** A person with access to the platform (backend/api/routes/users.py). Passwords are never returned. */
+export interface Account {
+  id: number;
+  email: string;
+  full_name: string;
+  role: Exclude<Role, 'SUPER_ADMIN'>;
+  hospital_id: string;
+  hospital_name: string;
+  active: boolean;
+  created_at: string;
+  created_by: string | null;
+  last_sign_in: string | null;
+}
+
 export interface FeatureSpec {
   name: string;
   label: string;

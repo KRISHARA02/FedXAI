@@ -9,6 +9,7 @@ from backend.api.routes.health import router as health_router
 from backend.api.routes.model_versions import router as model_versions_router
 from backend.api.routes.overview import router as overview_router
 from backend.api.routes.reports import router as reports_router
+from backend.api.routes.users import router as users_router
 
 __all__ = [
     "audit_router",
@@ -20,4 +21,5 @@ __all__ = [
     "model_versions_router",
     "overview_router",
     "reports_router",
+    "users_router",
 ]
