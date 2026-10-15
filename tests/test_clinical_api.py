@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from backend.core import audit
 from backend.core.config import settings
 from backend.core.database import get_connection
+from ml.data.cohort import generate_demo_patients
 
 
 @pytest.fixture(scope="module")
@@ -54,9 +55,12 @@ def trained(client, admin):
 
 
 def mci_visit(client, headers):
+    """Latest visit of a demo patient generated with MCI (clinicians no longer record a stage)."""
+    mci = {p["patient_code"] for p in generate_demo_patients() if p["visits"][-1]["clinical_stage"] == "MCI"}
     patients = client.get("/api/patients", headers=headers).json()
-    patient = client.get(f"/api/patients/{patients[0]['id']}", headers=headers).json()
-    return patient, next(v for v in reversed(patient["visits"]) if v["clinical_stage"] == "MCI")
+    summary = next(p for p in patients if p["patient_code"] in mci)
+    patient = client.get(f"/api/patients/{summary['id']}", headers=headers).json()
+    return patient, patient["visits"][-1]
 
 
 def test_sign_in_is_required(client):
@@ -91,7 +95,7 @@ def test_full_assessment_workflow(client, clinician, trained):
     contributions = [c["contribution"] for c in result["contributions"]]
     assert contributions == sorted(contributions, key=abs, reverse=True)
     assert sum(contributions) == pytest.approx(result["probabilities"]["pMCI"] - result["baseline"], abs=1e-3)
-    assert result["summary"].startswith("Mild cognitive impairment: ")
+    assert result["summary"].startswith(("Higher risk of progressing", "Lower risk of progressing"))
 
     assessment_id = response.json()["id"]
     fb = client.post(f"/api/assessments/{assessment_id}/feedback", json={"feedback": "uncertain", "note": "repeat CSF"}, headers=clinician)
@@ -126,6 +130,22 @@ def test_assessment_lists(client, clinician, trained):
     overview = client.get("/api/overview", headers=clinician).json()
     assert overview["assessment_counts"]["today"] >= 1 and overview["assessment_counts"]["pending_review"] == len(pending)
     assert overview["recent_assessments"][0]["id"] == new["id"]
+
+
+def test_no_stage_is_recorded_and_dementia_gets_no_progression_risk(client, clinician, trained):
+    """The clinician enters measurements only; the staging model estimates the stage, and a patient whose most
+    likely stage is Alzheimer's dementia gets stage percentages but no progression risk."""
+    patient, visit = mci_visit(client, clinician)
+    new = client.post(f"/api/patients/{patient['id']}/visits", headers=clinician,
+                      json={"visit_date": "2026-09-01", "values": visit["values"]})
+    assert new.status_code == 201 and new.json().get("clinical_stage") is None
+    severe = {**visit["values"], "mmse": 12, "cdr_sb": 12, "adas_cog13": 55, "faq": 25, "ravlt_immediate": 12,
+              "hippocampus": 4500.0, "entorhinal": 2200.0}
+    result = client.post(f"/api/visits/{visit['id']}/what-if", json={"values": severe}, headers=clinician).json()
+    stage = result["results"]["staging"]
+    assert stage["category"] == "AD" and abs(sum(stage["probabilities"].values()) - 1) < 1e-3
+    assert "progression" not in result["results"]
+    assert any("most likely current stage is Alzheimer's dementia" in n for n in result["notes"])
 
 
 def test_what_if_does_not_store(client, clinician, trained):

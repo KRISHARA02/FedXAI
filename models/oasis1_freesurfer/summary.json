@@ -1,6 +1,6 @@
 {
   "version": "1.10",
-  "trained": "2026-10-11",
+  "trained": "2026-10-12",
   "binary_mri": {
     "model": "logreg_C0.05 on roi features",
     "heldout": {
@@ -19,7 +19,16 @@
       "balanced_accuracy": 0.7876586627859972,
       "auc": 0.8687606112054329,
       "acc_sd": 0.011546892345752133
-    }
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.05 on roi features",
+      "heldout": {
+        "accuracy": 0.8444444444444444,
+        "balanced_accuracy": 0.8333333333333333,
+        "auc": 0.8559670781893003
+      }
+    },
+    "file": "model_binary_mri.npz"
   },
   "cn_vs_ad_mri": {
     "model": "logreg_C0.2 on all features",
@@ -39,7 +48,16 @@
       "balanced_accuracy": 0.756827067669173,
       "auc": 0.8905864661654137,
       "acc_sd": 0.017912622402639133
-    }
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.2 on all features",
+      "heldout": {
+        "accuracy": 0.90625,
+        "balanced_accuracy": 0.8629629629629629,
+        "auc": 0.8962962962962964
+      }
+    },
+    "file": "model_cn_vs_ad_mri.npz"
   },
   "3class_mri": {
     "model": "logreg_C0.05 on roi features",
@@ -59,6 +77,14 @@
       "balanced_accuracy": 0.5235981129293823,
       "auc": 0.8186741863886574,
       "acc_sd": 0.014276341420266975
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.05 on roi features",
+      "heldout": {
+        "accuracy": 0.7111111111111111,
+        "balanced_accuracy": 0.5291547958214625,
+        "auc": 0.7997005909042946
+      }
     }
   },
   "binary_mri_mmse": {
@@ -79,6 +105,14 @@
       "balanced_accuracy": 0.8157611771363893,
       "auc": 0.9064435281752768,
       "acc_sd": 0.0080258217465562
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.05 on roi features",
+      "heldout": {
+        "accuracy": 0.8666666666666667,
+        "balanced_accuracy": 0.8518518518518519,
+        "auc": 0.9156378600823045
+      }
     }
   },
   "3class_mri_mmse": {
@@ -99,6 +133,14 @@
       "balanced_accuracy": 0.5944256228807312,
       "auc": 0.846638954802844,
       "acc_sd": 0.012198273231938268
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.2 on roi features",
+      "heldout": {
+        "accuracy": 0.7333333333333333,
+        "balanced_accuracy": 0.5415004748338081,
+        "auc": 0.8257705497520312
+      }
     }
   }
 }

@@ -118,7 +118,7 @@ class SiteAgentService:
         reg = clinical_service.registry()
         payload = site_agent.heartbeat(
             site_id, result["readiness"], result["drift"],
-            {task: (reg.active(task) or {}).get("version_id") for task in ("progression", "staging")},
+            {task: (reg.active(task) or {}).get("version_id") for task in ("unified", "progression", "staging")},
             state["last_training"], state["last_successful_training"], state["automation_enabled"],
         )
         return federation.receive_heartbeat(site_id, payload, via="in-process")

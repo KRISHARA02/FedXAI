@@ -75,6 +75,7 @@ export const ProgressionExplanation: React.FC<{
         <div className="stack" style={{ gap: '0.45rem' }}>
           <span className="small secondary">Estimated probability of progression within 24 months</span>
           <span className="risk-big" style={{ color: TONE_COLOR[tone] }}>{pct(result.risk)}</span>
+          {result.risk_12m != null && <span className="small secondary">Within 12 months: <strong>{pct(result.risk_12m)}</strong></span>}
           <span>Decision threshold: <strong>{pct(result.decision_threshold)}</strong></span>
           <span className={`risk-label risk-${tone}`}>{above ? 'Above model decision threshold' : 'Below model decision threshold'}</span>
           <span className="small muted">

@@ -74,7 +74,7 @@ export const ScanPanel: React.FC<{ visit: Visit; onValuesChanged: () => void }> 
     if (!window.confirm('Copy these brain volumes into this visit\'s values? Check them against the scan first.')) return;
     setError(null);
     try {
-      await api.updateVisit(visitId, visit.clinical_stage, { ...visit.values, ...volumes });
+      await api.updateVisit(visitId, { ...visit.values, ...volumes });
       onValuesChanged();
     } catch (err) {
       setError((err as Error).message);

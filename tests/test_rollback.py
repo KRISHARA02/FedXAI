@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.core.config import settings
-from ml.data.cohort import MODEL_FEATURES
+from ml.data.cohort import MODEL_FEATURES, generate_demo_patients
 from ml.data.preprocessing import FeaturePreprocessor
 from ml.model_registry import ModelRegistry, RegistryError
 from ml.models.tabular_mlp import TabularMLP
@@ -162,9 +162,9 @@ def test_an_active_version_that_no_longer_loads_is_rolled_back_during_an_assessm
     _corrupt(reg, bad)
     clinical_service._model_cache.clear()
 
-    patients = client.get("/api/patients", headers=clinician).json()
-    patient = client.get(f"/api/patients/{patients[0]['id']}", headers=clinician).json()
-    visit = next(v for v in reversed(patient["visits"]) if v["clinical_stage"] == "MCI")
+    mci = {p["patient_code"] for p in generate_demo_patients() if p["visits"][-1]["clinical_stage"] == "MCI"}
+    summary = next(p for p in client.get("/api/patients", headers=clinician).json() if p["patient_code"] in mci)
+    visit = client.get(f"/api/patients/{summary['id']}", headers=clinician).json()["visits"][-1]
     response = client.post(f"/api/visits/{visit['id']}/assessments", headers=clinician)
     assert response.status_code == 201, response.text
     assert response.json()["result"]["results"]["progression"]["model_version"] == good

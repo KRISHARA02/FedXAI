@@ -102,7 +102,7 @@ def overview(user: dict = Depends(current_user)):
     return {
         "node": {"site_id": settings.NODE_SITE_ID, "name": SITE_BY_ID[settings.NODE_SITE_ID].name},
         "sites": len(consortium.members()),
-        "active_models": {task: _scoped(reg.active(task), admin) for task in ("progression", "staging")},
+        "active_models": {task: _scoped(reg.active(task), admin) for task in ("unified", "progression", "staging")},
         "pending_versions": [e["version_id"] for e in reg.list_versions() if e["status"] == "released" and not e["active"]],
         "latest_run": None if latest is None else {
             k: latest.get(k) for k in ("run_id", "status", "current_round", "started_at", "finished_at", "consortium", "model_version", "model_status")

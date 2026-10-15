@@ -41,17 +41,20 @@ CREATE TABLE IF NOT EXISTS patients (
     consent_ai INTEGER NOT NULL DEFAULT 1,
     consent_training INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
-    created_by TEXT NOT NULL
+    created_by TEXT NOT NULL,
+    hospital_ref TEXT  -- the patient's id in the hospital's FHIR system, when added from it
 );
 CREATE TABLE IF NOT EXISTS visits (
     id INTEGER PRIMARY KEY,
     patient_id INTEGER NOT NULL REFERENCES patients(id),
     visit_date TEXT NOT NULL,
-    clinical_stage TEXT NOT NULL CHECK (clinical_stage IN ('CN', 'MCI', 'AD')),
+    clinical_stage TEXT CHECK (clinical_stage IN ('CN', 'MCI', 'AD')),  -- legacy: doctor-recorded stage, no longer asked
     values_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     created_by TEXT NOT NULL,
-    updated_at TEXT
+    updated_at TEXT,
+    vitals_json TEXT,       -- vitals from the hospital (not model inputs)
+    provenance_json TEXT    -- per measurement: hospital source and date
 );
 CREATE TABLE IF NOT EXISTS assessments (
     id INTEGER PRIMARY KEY,
@@ -112,6 +115,46 @@ def init_db() -> None:
         if "full_name" not in {row["name"] for row in conn.execute("PRAGMA table_info(patients)")}:
             conn.execute("ALTER TABLE patients ADD COLUMN full_name TEXT")
         _migrate_roles(conn)
+        _migrate_visit_stage(conn)
+        # hospital data columns, added after the tables they extend
+        if "hospital_ref" not in {row["name"] for row in conn.execute("PRAGMA table_info(patients)")}:
+            conn.execute("ALTER TABLE patients ADD COLUMN hospital_ref TEXT")
+        visit_columns = {row["name"] for row in conn.execute("PRAGMA table_info(visits)")}
+        if "vitals_json" not in visit_columns:
+            conn.execute("ALTER TABLE visits ADD COLUMN vitals_json TEXT")
+        if "provenance_json" not in visit_columns:
+            conn.execute("ALTER TABLE visits ADD COLUMN provenance_json TEXT")
+
+
+def _migrate_visit_stage(conn: sqlite3.Connection) -> None:
+    """Visits used to require a doctor-recorded stage (CN/MCI/AD); the model now estimates the stage itself.
+
+    SQLite cannot drop NOT NULL in place, so the table is copied with ids and recorded stages kept.
+    """
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'visits'").fetchone()["sql"]
+    if "clinical_stage TEXT NOT NULL" not in sql:
+        return
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.executescript("""
+        BEGIN;
+        CREATE TABLE visits_new (
+            id INTEGER PRIMARY KEY,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            visit_date TEXT NOT NULL,
+            clinical_stage TEXT CHECK (clinical_stage IN ('CN', 'MCI', 'AD')),
+            values_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            updated_at TEXT
+        );
+        INSERT INTO visits_new SELECT id, patient_id, visit_date, clinical_stage, values_json, created_at, created_by,
+                                      updated_at FROM visits;
+        DROP TABLE visits;
+        ALTER TABLE visits_new RENAME TO visits;
+        COMMIT;
+    """)
+    conn.execute("PRAGMA foreign_keys = ON")
 
 
 def _migrate_roles(conn: sqlite3.Connection) -> None:

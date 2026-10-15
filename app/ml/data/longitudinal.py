@@ -122,6 +122,70 @@ def to_site_records(cohort: pd.DataFrame) -> Dict[str, pd.DataFrame]:
     return {node: rows[columns].reset_index(drop=True) for node, rows in cohort.groupby("site_id")}
 
 
+FOLLOWUP_MONTHS = (12, 24, 36, 48, 60, 72)
+
+
+def build_followup_cohort(adni_dir: str, baseline: pd.DataFrame, months=FOLLOWUP_MONTHS) -> pd.DataFrame:
+    """Later visits as extra training rows for the unified network, in the baseline-cohort layout.
+
+    One row per participant and follow-up visit (VISCODE2 m12, m24, ...) with a DXSUM diagnosis: the stage label
+    is that visit's diagnosis, the measurements are that visit's (cognitive scores, FreeSurfer volumes and
+    FreeSurfer 7 regions, put on the baseline cohort's reference scale), demographics, APOE and fluid markers are
+    the baseline values, age is age at the visit. converted_12m / converted_24m are labelled from that visit
+    onward for participants who are MCI at it, exactly as the baseline labels are from baseline.
+    Only the same 27 inputs as the baseline model: nothing about the past visits is used.
+    """
+    from ml.data import mri_regions
+
+    dx = adni._read(adni_dir, "DXSUM").dropna(subset=["DIAGNOSIS", "EXAMDATE"])
+    dx = dx.assign(month=adni._visit_month(dx["VISCODE2"])).dropna(subset=["month"])
+    dx = dx[dx["RID"].isin(set(baseline["rid"]))]
+    scans = mri_regions._scans(adni_dir)
+    region_names = [f.name for f in mri_regions.MRI_FEATURES]
+    parts = []
+    for month in months:
+        at = dx[dx["month"] == month].drop_duplicates("RID")
+        if at.empty:
+            continue
+        anchors = pd.DataFrame({"rid": at["RID"].astype(int).to_numpy(),
+                                "baseline_date": pd.to_datetime(at["EXAMDATE"]).to_numpy()})
+        base = baseline.set_index("rid").loc[anchors["rid"]].reset_index()
+        out = base[["rid", "ptid", "phase", "adni_site"]].copy()
+        out["diagnosis"] = at["DIAGNOSIS"].replace({"Dementia": "AD"}).to_numpy()
+        years = (anchors["baseline_date"].to_numpy() - base["baseline_date"].to_numpy()) / np.timedelta64(1, "D") / 365.25
+        out["age"] = (base["age"].to_numpy() + years).round(1)
+        for name in CARRIED_FROM_BASELINE:
+            out[name] = base[name].to_numpy()
+        code = f"m{month}"
+        scores = adni.cognitive_scores(adni_dir, anchors, codes=(code,))
+        for name in scores.columns:
+            out[name] = scores[name].to_numpy()
+        volumes = _calibrate(adni._freesurfer(adni_dir, anchors, codes=(code,)), baseline.attrs["freesurfer_factors"])
+        for name in VOLUMES + ["freesurfer"]:
+            out[name] = volumes[name].to_numpy()
+        regions = adni._nearest(anchors, scans, "EXAMDATE", region_names + ["release"], codes=(code,))
+        factors = baseline.attrs.get("region_factors") or {}
+        for name in region_names:
+            scale = regions["release"].map(factors[name]).to_numpy() if name in factors else np.nan
+            out[name] = regions[name].to_numpy() * scale
+        out["visit_month"] = month
+
+        # conversion from this visit, for participants who are MCI at it
+        history = dx[dx["RID"].isin(set(anchors["rid"]))]
+        for horizon in (12, 24):
+            labels = {}
+            for rid, visits in history.groupby("RID"):
+                after = visits[(visits["month"] > month) & (visits["month"] <= month + horizon)]
+                if (after["DIAGNOSIS"] == "Dementia").any():
+                    labels[int(rid)] = 1.0
+                elif (visits["month"] >= month + horizon).any():
+                    labels[int(rid)] = 0.0
+            label = out["rid"].map(labels).to_numpy(float)
+            out[f"converted_{horizon}m"] = np.where(out["diagnosis"].to_numpy() == "MCI", label, np.nan)
+        parts.append(out)
+    return pd.concat(parts, ignore_index=True)
+
+
 def use_change_features(names: List[str]) -> None:
     """Add change features to the model's inputs for this process (experiments only).
 

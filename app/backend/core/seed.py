@@ -68,8 +68,8 @@ def seed_demo_data() -> None:
             for visit in patient["visits"]:
                 values = {k: v for k, v in visit["values"].items() if k not in ("age", "sex", "education_years")}
                 conn.execute(
-                    "INSERT INTO visits (patient_id, visit_date, clinical_stage, values_json, created_at, created_by) VALUES (?, ?, ?, ?, ?, 'seed')",
-                    (cur.lastrowid, _months_before(today, visit["months_ago"]).isoformat(), visit["clinical_stage"], json.dumps(values), now),
+                    "INSERT INTO visits (patient_id, visit_date, values_json, created_at, created_by) VALUES (?, ?, ?, ?, 'seed')",
+                    (cur.lastrowid, _months_before(today, visit["months_ago"]).isoformat(), json.dumps(values), now),
                 )
     audit.record("system", "demo_patients_created", None, count=len(generate_demo_patients()), synthetic=True)
 

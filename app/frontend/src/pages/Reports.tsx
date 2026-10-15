@@ -294,7 +294,7 @@ const MonthlySummary: React.FC<{ runs: Run[]; sites: Site[] }> = ({ runs, sites 
   const recent = runs
     .filter((r) => r.status === 'completed' && r.model_version && new Date(r.started_at).getTime() >= since)
     .sort((a, b) => a.started_at.localeCompare(b.started_at));
-  const tasks = (['progression', 'staging'] as Task[]).filter((t) => recent.some((r) => r.config.task === t));
+  const tasks = (['unified', 'progression', 'staging'] as Task[]).filter((t) => recent.some((r) => r.config.task === t));
 
   if (tasks.length === 0) {
     return <div className="card"><p className="muted">No model was trained in the last {MONTH_DAYS} days.</p></div>;
@@ -442,57 +442,46 @@ const AdminReports: React.FC = () => {
 // ---------------------------------------------------------------------------------------------
 
 const ClinicalSummary: React.FC<{ task: Task; model: ModelVersion }> = ({ task, model }) => {
-  const metric = headlineMetric(task);
-  const op = operatingPoint(model.metrics.consortium);
-  const tested = typeof model.metrics.consortium.n === 'number' ? model.metrics.consortium.n : null;
+  // Plain clinical language only: no metric names, no model or software terms.
+  const m = model.metrics.consortium as Record<string, number | null | undefined>;
+  const risk = task === 'unified'
+    ? { flagged: m.risk24_recall_at_threshold ?? null, cleared: m.risk24_specificity_at_threshold ?? null }
+    : (() => { const op = operatingPoint(model.metrics.consortium); return { flagged: op.recall, cleared: op.atThreshold ? op.specificity : null }; })();
+  const stage = typeof m.balanced_accuracy === 'number' ? m.balanced_accuracy : null;
+  const tested = typeof m.n === 'number' ? m.n : null;
   const hospitals = model.training.site_ids.length;
+  const asks = task === 'unified' ? 'the current stage and the risk of Alzheimer\'s dementia within 12 and 24 months'
+    : task === 'progression' ? 'the risk that a patient with mild cognitive impairment develops Alzheimer\'s dementia within 24 months'
+    : 'the current stage';
   return (
     <div className="card stack">
       <div className="card-title" style={{ marginBottom: 0 }}>
         <div>
-          <div className="stat-label">{task === 'progression' ? 'Current model' : 'Supporting model'}</div>
+          <div className="stat-label">In use for assessments</div>
           <h2 className="mono">{model.version_id}</h2>
         </div>
         <Badge tone="blue">Active</Badge>
       </div>
       <KeyValues items={[
-        ['Model version', <span className="mono">{model.version_id}</span>],
-        ['Task', TASK_LABELS[task]],
-        [`Overall ${METRIC_LABELS[metric]}`, <span className="mono">{fmt(model.metrics.consortium[metric])}</span>],
-        ...(task === 'progression' ? [
-          ['Recall', op.recall === null ? 'Not recorded' : pct(op.recall, 1)],
-          ['Specificity', op.specificity === null ? 'Not recorded' : pct(op.specificity, 1)],
-        ] as Array<[string, React.ReactNode]> : []),
-        ['Last training date', date(model.created_at)],
-        ['Model status', 'Active on this node'],
+        ['Version (quote it when reporting a problem)', <span className="mono">{model.version_id}</span>],
+        ['Last updated', date(model.created_at)],
+        ...(task !== 'progression' && stage !== null ? [['Stage placed correctly', `about ${Math.round(stage * 100)} in 100 patients (average over the three stages)`]] as Array<[string, React.ReactNode]> : []),
+        ...(task !== 'staging' && risk.flagged !== null ? [['Later developed dementia: flagged in advance', `about ${Math.round(risk.flagged * 100)} in 100`]] as Array<[string, React.ReactNode]> : []),
+        ...(task !== 'staging' && risk.cleared !== null ? [['Stayed stable: not flagged', `about ${Math.round(risk.cleared * 100)} in 100`]] as Array<[string, React.ReactNode]> : []),
       ]} />
-      <Section title="Clinical model summary">
-        {task === 'progression' ? (
-          <div className="stack small secondary" style={{ gap: '0.5rem' }}>
-            <p>
-              This model estimates the probability that a patient with mild cognitive impairment (MCI) progresses to Alzheimer's
-              dementia within 24 months. It was trained across {hospitals} hospitals without their patient records leaving each site.
-            </p>
-            <p>
-              {tested ? `On ${tested.toLocaleString()} evaluation patients the participating hospitals held back from training, ` : 'On evaluation patients held back from training, '}
-              {op.recall !== null && op.atThreshold && op.specificity !== null
-                ? <>it flagged <strong>{pct(op.recall, 0)}</strong> of the patients who did progress, and did not flag <strong>{pct(op.specificity, 0)}</strong> of those who remained stable.</>
-                : op.recall !== null
-                  ? <>it flagged <strong>{pct(op.recall, 0)}</strong> of the patients who did progress when set to leave 70% of stable patients unflagged.</>
-                  : 'recall and specificity were not recorded for this version.'}
-            </p>
-            <p>
-              Its PR-AUC of {fmt(model.metrics.consortium[metric], 2)} summarises how well it ranks patients who progress above those
-              who do not (1.0 would be perfect).
-            </p>
-          </div>
-        ) : (
-          <p className="small secondary">
-            This model suggests a stage (cognitively normal, MCI or Alzheimer's dementia) from the same measurements. It is used to check
-            the data pipeline; its balanced accuracy of {fmt(model.metrics.consortium[metric], 2)} is the average share of patients staged correctly
-            across the three stages. The recorded clinical stage always takes precedence.
+      <Section title="What this means">
+        <div className="stack small secondary" style={{ gap: '0.5rem' }}>
+          <p>
+            The tool estimates {asks} from the patient's tests, scans and lab results. It learned from patients at {hospitals} hospitals;
+            no patient record left its hospital.
           </p>
-        )}
+          <p>
+            The figures above come from {tested ? `${tested.toLocaleString()} patients` : 'patients'} the hospitals kept aside and the tool
+            never learned from. They describe the tool when most tests are available; with fewer tests its estimates are less certain,
+            and the patient's page says which tests were missing.
+          </p>
+          <p>The estimate supports your clinical judgement. It is not a diagnosis.</p>
+        </div>
       </Section>
     </div>
   );
@@ -510,7 +499,7 @@ const ClinicianReports: React.FC = () => {
 
   if (error) return <ErrorNotice error={`Could not load the model report: ${error}`} />;
   if (!versions) return <div className="card"><Loading what="Loading report" /></div>;
-  const active = (['progression', 'staging'] as Task[])
+  const active = (['unified', 'progression', 'staging'] as Task[])
     .map((task) => ({ task, model: versions.find((v) => v.task === task && v.active) }))
     .filter((x): x is { task: Task; model: ModelVersion } => !!x.model);
 
@@ -757,6 +746,7 @@ const HospitalReport: React.FC = () => {
         <div className="card stack">
           <Section title="Local model deployment">
             <KeyValues items={[
+              ['Single network (stage + 12/24-month risk)', report.deployment.active.unified || 'none'],
               ['Progression model', report.deployment.active.progression || 'none'],
               ['Staging model', report.deployment.active.staging || 'none'],
             ]} />

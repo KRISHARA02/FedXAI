@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.permissions import require_node_clinician
 from backend.services import clinical_service as svc
-from backend.services import scan_service
+from backend.services import hospital_service, scan_service
 from ml.data.cohort import FEATURES
 
 router = APIRouter()
@@ -29,12 +29,10 @@ class PatientIn(BaseModel):
 
 class VisitIn(BaseModel):
     visit_date: date
-    clinical_stage: Literal["CN", "MCI", "AD"]
     values: Dict[str, Optional[float]] = Field(default_factory=dict)
 
 
 class VisitUpdate(BaseModel):
-    clinical_stage: Literal["CN", "MCI", "AD"]
     values: Dict[str, Optional[float]]
 
 
@@ -54,8 +52,34 @@ def _handle(fn, *args, **kwargs):
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
     except svc.AssessmentUnavailable as exc:
         raise HTTPException(422, str(exc))
+    except hospital_service.HospitalError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc))
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+class EnrollIn(BaseModel):
+    education_years: Optional[float] = Field(default=None, ge=0, le=25)
+
+
+@router.get("/hospital/patients")
+def search_hospital_patients(search: str = Query(..., min_length=2, max_length=100),
+                             user: dict = Depends(require_node_clinician)):
+    """The hospital's registered patients (name or MRN), marked when already in this node's log."""
+    return _handle(hospital_service.search_patients, search, user)
+
+
+@router.post("/hospital/patients/{fhir_id}/enroll", status_code=status.HTTP_201_CREATED)
+def enroll_hospital_patient(body: EnrollIn, fhir_id: str = Path(..., pattern=r"^[A-Za-z0-9\-.]{1,64}$"),
+                            user: dict = Depends(require_node_clinician)):
+    """Add a hospital patient to this node's log (returns the existing entry if already added)."""
+    return _handle(hospital_service.enroll, fhir_id, user, body.education_years)
+
+
+@router.post("/patients/{patient_id}/hospital-import", status_code=status.HTTP_201_CREATED)
+def import_hospital_results(patient_id: int, user: dict = Depends(require_node_clinician)):
+    """Create today's visit from the hospital's current vitals, lab results, test scores and MRI measurements."""
+    return _handle(hospital_service.import_latest, patient_id, user)
 
 
 @router.get("/features")
@@ -91,12 +115,12 @@ def get_patient(patient_id: int, user: dict = Depends(require_node_clinician)):
 
 @router.post("/patients/{patient_id}/visits", status_code=status.HTTP_201_CREATED)
 def add_visit(patient_id: int, body: VisitIn, user: dict = Depends(require_node_clinician)):
-    return _handle(svc.add_visit, patient_id, body.visit_date.isoformat(), body.clinical_stage, body.values, user)
+    return _handle(svc.add_visit, patient_id, body.visit_date.isoformat(), body.values, user)
 
 
 @router.put("/visits/{visit_id}")
 def update_visit(visit_id: int, body: VisitUpdate, user: dict = Depends(require_node_clinician)):
-    return _handle(svc.update_visit, visit_id, body.clinical_stage, body.values, user)
+    return _handle(svc.update_visit, visit_id, body.values, user)
 
 
 @router.get("/visits/{visit_id}/scans")

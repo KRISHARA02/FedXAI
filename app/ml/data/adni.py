@@ -106,17 +106,19 @@ def baseline_visits(adni_dir: str) -> pd.DataFrame:
     })
 
 
-def conversion_labels(adni_dir: str, base: pd.DataFrame) -> pd.Series:
-    """24-month MCI-to-dementia label per RID (NaN when not MCI or follow-up is too short)."""
+def conversion_labels(adni_dir: str, base: pd.DataFrame, months: int = FOLLOW_UP_MONTHS,
+                      stages=("MCI",)) -> pd.Series:
+    """`months`-month conversion-to-dementia label per RID for baseline `stages`
+    (NaN for other stages or when follow-up is too short)."""
     dx = _read(adni_dir, "DXSUM").dropna(subset=["DIAGNOSIS"])
     dx = dx.assign(month=_visit_month(dx["VISCODE2"])).dropna(subset=["month"])
-    mci = set(base.loc[base["diagnosis"] == "MCI", "rid"])
+    eligible = set(base.loc[base["diagnosis"].isin(stages), "rid"])
     labels = {}
-    for rid, visits in dx[dx["RID"].isin(mci)].groupby("RID"):
-        window = visits[visits["month"] <= FOLLOW_UP_MONTHS]
+    for rid, visits in dx[dx["RID"].isin(eligible)].groupby("RID"):
+        window = visits[visits["month"] <= months]
         if (window["DIAGNOSIS"] == "Dementia").any():
             labels[int(rid)] = 1.0
-        elif (visits["month"] >= FOLLOW_UP_MONTHS).any():
+        elif (visits["month"] >= months).any():
             labels[int(rid)] = 0.0
     return base["rid"].map(labels)
 
@@ -332,6 +334,7 @@ def build_baseline_cohort(adni_dir: str) -> pd.DataFrame:
         out[name] = volumes[name].to_numpy()
 
     out["converted_24m"] = conversion_labels(adni_dir, base)
+    out["converted_12m"] = conversion_labels(adni_dir, base, months=12)
     out.attrs["freesurfer_factors"] = calibrate_freesurfer(out)
     from ml.data.mri_regions import add_mri_measures  # imports this module
     out.attrs["region_factors"] = add_mri_measures(out, adni_dir)
@@ -361,7 +364,7 @@ def to_site_records(cohort: pd.DataFrame) -> Dict[str, pd.DataFrame]:
     """Split the cohort into per-node record tables in the synthetic-cohort layout."""
     cohort = cohort.assign(site_id=assign_nodes(cohort), subject_id=cohort["ptid"])
     columns = ["subject_id", "site_id", "diagnosis"] + [c for c in cohort.columns if c in _FEATURE_COLUMNS] + [
-        "converted_24m", "phase", "adni_site", "freesurfer"]
+        "converted_24m", "phase", "adni_site", "freesurfer"] + (["converted_12m"] if "converted_12m" in cohort else [])
     return {node: rows[columns].reset_index(drop=True) for node, rows in cohort.groupby("site_id")}
 
 

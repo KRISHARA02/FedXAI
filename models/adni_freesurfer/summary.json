@@ -1,0 +1,113 @@
+{
+  "version": "1.10",
+  "trained": "2026-10-12",
+  "cn_vs_ad": {
+    "model": "svm_rbf on roi features",
+    "heldout": {
+      "accuracy": 0.9430379746835443,
+      "balanced_accuracy": 0.9060871377944548,
+      "auc": 0.9577861163227017
+    },
+    "dev_cv": {
+      "accuracy": 0.921978021978022,
+      "balanced_accuracy": 0.8753482025221156,
+      "auc": 0.9333807238310344,
+      "acc_sd": 0.0012753592471955845
+    },
+    "all_cv": {
+      "accuracy": 0.9273584905660377,
+      "balanced_accuracy": 0.883423076923077,
+      "auc": 0.9390235042735042,
+      "acc_sd": 0.0023907645042450577
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.2 on roi features",
+      "heldout": {
+        "accuracy": 0.9208860759493671,
+        "balanced_accuracy": 0.879247446320617,
+        "auc": 0.9475192828851365
+      }
+    },
+    "file": "model_cn_vs_ad.skops"
+  },
+  "cn_vs_impaired": {
+    "model": "grad_boost on all features",
+    "heldout": {
+      "accuracy": 0.7168458781362007,
+      "balanced_accuracy": 0.7181861348528016,
+      "auc": 0.7978922654848579
+    },
+    "dev_cv": {
+      "accuracy": 0.7210738255033557,
+      "balanced_accuracy": 0.7210049483870021,
+      "auc": 0.7933373794921744,
+      "acc_sd": 0.0023607885383933715
+    },
+    "all_cv": {
+      "accuracy": 0.7214464733261726,
+      "balanced_accuracy": 0.7225221280602636,
+      "auc": 0.7952127537141662,
+      "acc_sd": 0.006103470773321879
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.01 on all features",
+      "heldout": {
+        "accuracy": 0.7365591397849462,
+        "balanced_accuracy": 0.7316001899335233,
+        "auc": 0.7910071752664344
+      }
+    },
+    "file": "model_cn_vs_impaired.skops"
+  },
+  "3class": {
+    "model": "ensemble on all features",
+    "heldout": {
+      "accuracy": 0.6397849462365591,
+      "balanced_accuracy": 0.5835284449475137,
+      "auc": 0.7801707661979029
+    },
+    "dev_cv": {
+      "accuracy": 0.6068008948545861,
+      "balanced_accuracy": 0.554884921891663,
+      "auc": 0.7664660553014635,
+      "acc_sd": 0.004863598475776705
+    },
+    "all_cv": {
+      "accuracy": 0.6131757966344432,
+      "balanced_accuracy": 0.5626023189888527,
+      "auc": 0.7715651721738469,
+      "acc_sd": 0.0030346752739587647
+    },
+    "logreg_baseline": {
+      "model": "logreg_C0.01 on all features",
+      "heldout": {
+        "accuracy": 0.6200716845878136,
+        "balanced_accuracy": 0.5758276379118951,
+        "auc": 0.7703166258338663
+      }
+    },
+    "file": "model_3class.skops"
+  },
+  "transfer_to_oasis1": {
+    "CN vs AD / none": {
+      "accuracy": 0.43670886075949367,
+      "balanced_accuracy": 0.6329323308270677,
+      "auc": 0.8809022556390979
+    },
+    "CN vs AD / site controls": {
+      "accuracy": 0.9367088607594937,
+      "balanced_accuracy": 0.8,
+      "auc": 0.881203007518797
+    },
+    "CN vs impaired (MCI/CDR 0.5 + AD) / none": {
+      "accuracy": 0.46017699115044247,
+      "balanced_accuracy": 0.5413533834586466,
+      "auc": 0.7956180774516938
+    },
+    "CN vs impaired (MCI/CDR 0.5 + AD) / site controls": {
+      "accuracy": 0.7168141592920354,
+      "balanced_accuracy": 0.718974856496079,
+      "auc": 0.8064516129032259
+    }
+  }
+}

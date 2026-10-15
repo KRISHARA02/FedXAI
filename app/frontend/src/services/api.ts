@@ -11,6 +11,7 @@ import {
   AuditEntry,
   FeatureSpec,
   Feedback,
+  HospitalPatient,
   ModelVersion,
   Overview,
   Patient,
@@ -21,7 +22,6 @@ import {
   ScanPlane,
   VisitScans,
   Site,
-  Stage,
   Task,
   User,
   Values,
@@ -126,10 +126,13 @@ export const api = {
     return request<{ full_name: string | null; patient_code: string | null; sex: number | null; birth_year: number | null }>(
       '/patients/details-from-scan', { method: 'POST', body: form });
   },
-  addVisit: (patientId: number, visit_date: string, clinical_stage: Stage, values: Values) =>
-    post<Visit>(`/patients/${patientId}/visits`, { visit_date, clinical_stage, values }),
-  updateVisit: (visitId: number, clinical_stage: Stage, values: Values) =>
-    request<Visit>(`/visits/${visitId}`, { method: 'PUT', body: JSON.stringify({ clinical_stage, values }) }),
+  hospitalPatients: (search: string) => request<HospitalPatient[]>(`/hospital/patients?search=${encodeURIComponent(search)}`),
+  enrollHospitalPatient: (fhirId: string) => post<Patient>(`/hospital/patients/${encodeURIComponent(fhirId)}/enroll`, {}),
+  importHospitalResults: (patientId: number) => post<Visit>(`/patients/${patientId}/hospital-import`, {}),
+  addVisit: (patientId: number, visit_date: string, values: Values) =>
+    post<Visit>(`/patients/${patientId}/visits`, { visit_date, values }),
+  updateVisit: (visitId: number, values: Values) =>
+    request<Visit>(`/visits/${visitId}`, { method: 'PUT', body: JSON.stringify({ values }) }),
 
   assessments: (pending = false) => request<AssessmentSummary[]>(`/assessments?pending=${pending}`),
   assess: (visitId: number) => post<Assessment>(`/visits/${visitId}/assessments`),

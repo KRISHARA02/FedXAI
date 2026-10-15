@@ -76,6 +76,10 @@ class Settings(BaseModel):
     # Monthly retraining on the 30th (see consortium_service.next_cycle); the result is activated if
     # it passes the release gate. 0 turns scheduled retraining off; any other value turns it on.
     RETRAIN_DAYS: int = int(os.getenv("FEDXAI_RETRAIN_DAYS", "30"))
+    # The hospital's FHIR R4 server (patient register, vitals, lab results, test scores, MRI measurements),
+    # read-only. Empty: the simulated hospital with synthetic patients, in development only.
+    HOSPITAL_FHIR_URL: str = os.getenv("FEDXAI_HOSPITAL_FHIR_URL", "")
+    HOSPITAL_FHIR_TOKEN: str = os.getenv("FEDXAI_HOSPITAL_FHIR_TOKEN", "")
     # Password of the demo accounts, created on first start in development only (SEC-07).
     DEMO_PASSWORD: str = os.getenv("FEDXAI_DEMO_PASSWORD", "fedxai-demo")
 

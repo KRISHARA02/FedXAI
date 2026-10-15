@@ -51,7 +51,7 @@ HEARTBEAT_LISTS = {
                          "model_inputs", "missing_values", "unreadable"},
     "drift_signals": {"input_shift", "missing_pattern", "prediction_shift", "clinician_disagreement"},
 }
-VERSION_ID_PATTERN = re.compile(r"^(progression|staging)-v\d{1,4}(\.\d{1,4})?$")  # v3 (older) or v3.1
+VERSION_ID_PATTERN = re.compile(r"^(progression|staging|unified)-v\d{1,4}(\.\d{1,4})?$")  # v3 (older) or v3.1
 TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(\+00:00|Z)$")
 
 ALLOWED_METRICS = {
@@ -59,6 +59,10 @@ ALLOWED_METRICS = {
     "balanced_accuracy", "macro_f1", "train_loss", "local_steps", "epsilon",
     "recall_at_threshold", "specificity_at_threshold", "brier", "ece", "loss", "sensitivity", "specificity",
 }
+# Unified network: the risk head's scores per horizon, the same aggregate metrics as the progression model's.
+ALLOWED_METRICS |= {f"risk{h}_{m}" for h in (12, 24) for m in (
+    "n", "positives", "pr_auc", "roc_auc", "recall_at_spec70", "threshold_at_spec70", "brier",
+    "recall_at_threshold", "specificity_at_threshold")}
 
 HARMONISATION_STAGES = {
     "regression": (VOLUMETRIC_FEATURES, {"xtx": (3, 3), "xty": (3,), "n": ()}),
@@ -172,7 +176,7 @@ def _check_heartbeat(payload: dict) -> None:
     if not isinstance(features, list) or any(f not in MODEL_FEATURES for f in features):
         raise EgressViolation("drift_features: only model input names are allowed")
     versions = payload["current_model_version"]
-    if not isinstance(versions, dict) or set(versions) - {"progression", "staging"}:
+    if not isinstance(versions, dict) or set(versions) - {"unified", "progression", "staging"}:
         raise EgressViolation("current_model_version: one entry per task")
     for task, version in versions.items():
         if version is not None and (not isinstance(version, str) or not VERSION_ID_PATTERN.match(version)):

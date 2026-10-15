@@ -244,6 +244,17 @@ def _measure(rng: np.random.RandomState, site: SiteProfile, latent: Dict[str, fl
     return values
 
 
+def converted_within_12m(latent: Dict[str, float]) -> float:
+    """Synthetic 12-month label: converters with the more advanced impairment convert in the first year.
+
+    Derived from the drawn severity, not from a new random draw, so every other value of the cohort is unchanged.
+    About half of the 24-month converters, as in ADNI (134 of 252 MCI converters within 12 months)."""
+    converted = latent["converted_24m"]
+    if converted != converted:  # NaN: not MCI
+        return np.nan
+    return float(converted == 1 and latent["severity"] >= 1.55)
+
+
 def generate_site_cohort(site: SiteProfile, seed: int = 42) -> pd.DataFrame:
     """Generate one site's baseline records: measurements, diagnosis and 24-month conversion label."""
     rng = np.random.RandomState(seed + (ord(site.site_id[-1]) - ord("a")) * 1000)  # a, b, c -> 0, 1, 2
@@ -255,6 +266,7 @@ def generate_site_cohort(site: SiteProfile, seed: int = 42) -> pd.DataFrame:
         row = {"subject_id": f"S{prefix}-{i + 1:04d}", "site_id": site.site_id, "diagnosis": diagnosis}
         row.update(_measure(rng, site, latent))
         row["converted_24m"] = latent["converted_24m"]
+        row["converted_12m"] = converted_within_12m(latent)
         rows.append(row)
     return pd.DataFrame(rows)
 

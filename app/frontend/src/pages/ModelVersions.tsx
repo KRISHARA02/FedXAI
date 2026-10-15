@@ -10,10 +10,11 @@ import {
 import { ALGORITHM_LABELS, date, dateTime, fmt, headlineMetric, METRIC_LABELS, pct } from '../components/format';
 
 const TASK_TITLES: Record<Task, string> = {
+  unified: 'Single network: CN / MCI / AD stage and 12 / 24-month dementia risk',
   progression: 'Progression: sMCI vs pMCI at 24 months',
   staging: 'Staging: CN / MCI / AD (pipeline check)',
 };
-const TASKS: Task[] = ['progression', 'staging'];
+const TASKS: Task[] = ['unified', 'progression', 'staging'];
 
 const NOT_RECORDED = <span className="muted" title="Not recorded for this version">not recorded</span>;
 const tileValue = (value: number | null | undefined) =>

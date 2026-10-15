@@ -3,8 +3,8 @@ import {
   ArrowLeft, ClipboardList, Download, FileText, History, LayoutDashboard, Lightbulb, Stethoscope,
 } from 'lucide-react';
 import { api, downloadFile } from '../services/api';
-import { Assessment, AssessmentResult, FeatureSpec, Feedback, Patient, Stage, TaskResult, Values } from '../types';
-import { ErrorNotice, Loading, Pill, StatusPill } from '../components/Common';
+import { Assessment, AssessmentResult, FeatureSpec, Feedback, Patient, TaskResult, Values } from '../types';
+import { ErrorNotice, Loading, StatusPill } from '../components/Common';
 import { ShapChart } from '../components/ShapChart';
 import { ProgressionExplanation, TechnicalDetail } from '../components/Explanation';
 import { ValuesForm } from '../components/ValuesForm';
@@ -29,6 +29,32 @@ const TREND_FIELDS: Array<[string, string]> = [
 ];
 const show = (value: number | null | undefined) =>
   value === null || value === undefined ? '-' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+const VITAL_LABELS: Record<string, string> = {
+  systolic_bp: 'BP systolic (mmHg)', diastolic_bp: 'BP diastolic (mmHg)', heart_rate: 'Pulse (/min)',
+  temperature: 'Temperature (°C)', height: 'Height (cm)', weight: 'Weight (kg)',
+};
+
+const STAGE_COLOURS: Record<string, string> = { CN: 'var(--green)', MCI: 'var(--amber)', AD: 'var(--red)' };
+
+/** Estimated stage as percentages, the most likely one first in weight; the clinician never selects a stage. */
+const StageSummary: React.FC<{ result: TaskResult; notes: string[] }> = ({ result, notes }) => (
+  <div className="stack" style={{ gap: '0.5rem' }}>
+    <div className="row" style={{ justifyContent: 'space-between' }}>
+      <h3>Estimated current stage</h3>
+      <span className="small muted">{result.model_version}</span>
+    </div>
+    {Object.entries(result.probabilities).map(([k, v]) => (
+      <div key={k}>
+        <div className="row small" style={{ justifyContent: 'space-between', fontWeight: k === result.category ? 600 : 400 }}>
+          <span>{STAGE_LABELS[k] ?? k}{k === result.category && ' (most likely)'}</span><span>{pct(v)}</span>
+        </div>
+        <div className="progress"><div style={{ width: `${v * 100}%`, background: STAGE_COLOURS[k] }} /></div>
+      </div>
+    ))}
+    {notes.map((n) => <p key={n} className="small muted">{n}</p>)}
+  </div>
+);
+
 /** The staging model's result (shown only when the progression model does not apply). */
 const StagingPanel: React.FC<{ result: TaskResult }> = ({ result }) => (
   <div className="stack">
@@ -56,7 +82,6 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
   const [visitId, setVisitId] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>('view');
   const [draft, setDraft] = useState<Values>({});
-  const [draftStage, setDraftStage] = useState<Stage>('MCI');
   const [draftDate, setDraftDate] = useState(new Date().toISOString().slice(0, 10));
   const [preview, setPreview] = useState<AssessmentResult | null>(null);
   const [whatIfField, setWhatIfField] = useState('mmse');
@@ -114,24 +139,31 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
   });
   const startEdit = () => {
     setDraft({ ...visit!.values });
-    setDraftStage(visit!.clinical_stage);
     setPreview(null);
     setMode('edit');
     setSection('clinical');
   };
+  const importFromHospital = () => run(async () => {
+    // today's visit from the hospital's current results, assessed straight away
+    const created = await api.importHospitalResults(patient.id);
+    await api.assess(created.id);
+    setPreview(null);
+    setWhatIf(null);
+    setMode('view');
+    await reload(created.id);
+  });
   const startNewVisit = () => {
     setDraft({});
-    setDraftStage(visit?.clinical_stage ?? 'MCI');
     setPreview(null);
     setMode('new-visit');
     setSection('clinical');
   };
   const saveDraft = () => run(async () => {
     if (mode === 'edit') {
-      await api.updateVisit(visit!.id, draftStage, draft);
+      await api.updateVisit(visit!.id, draft);
       await reload(visit!.id);
     } else {
-      const created = await api.addVisit(patient.id, draftDate, draftStage, draft);
+      const created = await api.addVisit(patient.id, draftDate, draft);
       await reload(created.id);
     }
     setPreview(null);
@@ -148,7 +180,8 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
   const perVisit = features.filter((f) => f.per_visit);
   const groups = Array.from(new Set(perVisit.map((f) => f.group)));
   const age = ageAt(patient.birth_year, visit?.visit_date ?? new Date().toISOString());
-  const stage = visit?.clinical_stage ?? null;
+  // The model's stage estimate for this visit; the clinician never records a diagnosis.
+  const stage = latest?.result.results.staging?.category ?? null;
 
   const history = patient.visits.map((v) => ({
     visit: v,
@@ -197,15 +230,18 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
             <div className="small mono muted">{patient.patient_code}</div>
             <div style={{ fontWeight: 600, fontSize: '1.05rem' }}>{patient.full_name || 'No name recorded'}</div>
             <div className="small secondary">{age} years · {sexLabel(patient.sex)} · {patient.education_years} years of education</div>
-            {stage && <div className="small muted">{STAGE_LABELS[stage]}</div>}
+            {stage && <div className="small muted">Estimated: {STAGE_LABELS[stage] ?? stage}</div>}
           </div>
         </div>
         <label className="field">Visit
           <select className="input" value={mode === 'new-visit' ? '' : visitId ?? ''} onChange={(e) => selectVisit(Number(e.target.value))}>
             {mode === 'new-visit' && <option value="">New visit</option>}
-            {patient.visits.map((v) => <option key={v.id} value={v.id}>{date(v.visit_date)} · {v.clinical_stage}</option>)}
+            {patient.visits.map((v) => <option key={v.id} value={v.id}>{date(v.visit_date)}</option>)}
           </select>
         </label>
+        {patient.hospital_ref && (
+          <button className="btn btn-primary btn-small" onClick={importFromHospital} disabled={busy}>Import hospital results</button>
+        )}
         <button className="btn btn-small" onClick={startNewVisit}>+ New visit</button>
         <nav className="side-nav">
           {SECTIONS.map(([id, label, icon]) => (
@@ -216,6 +252,12 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
 
       <div className="patient-main">
         <ErrorNotice error={error} />
+        {patient.alerts.length > 0 && (
+          <div className="notice notice-warn stack" style={{ gap: '0.25rem' }}>
+            <strong>Getting worse since the previous visit</strong>
+            {patient.alerts.slice(0, 4).map((a) => <span key={a.visit_id + a.message} className="small">{date(a.visit_date)}: {a.message}</span>)}
+          </div>
+        )}
 
         {section === 'overview' && (
           <>
@@ -231,9 +273,9 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
                   {!shown && (
                     <p className="muted">
                       No assessment for the visit of {date(visit.visit_date)} yet.
-                      {visit.clinical_stage !== 'MCI' && ' The progression model applies to patients with mild cognitive impairment; only the staging model will run.'}
                     </p>
                   )}
+                  {shown?.results.staging && <StageSummary result={shown.results.staging} notes={shown.notes} />}
                   {progression && (
                     <ProgressionExplanation result={progression} assessedAt={latest?.created_at ?? null} preview={Boolean(preview)}
                                             onViewData={() => setSection('clinical')} onViewDetail={() => setSection('explanation')} />
@@ -315,7 +357,7 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
                   <button className="btn btn-small" onClick={startEdit}>Edit values</button>
                 </div>
                 <p className="small secondary">
-                  Age at visit {age} · recorded stage <Pill>{STAGE_LABELS[visit.clinical_stage]}</Pill>
+                  Age at visit {age}
                   {visit.updated_at && <> · corrected {dateTime(visit.updated_at)}</>}
                 </p>
                 <table className="table">
@@ -345,14 +387,21 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
                           <td className="num">{v === null || v === undefined ? <span className="not-measured">not measured</span>
                             : <span style={{ color: bad ? 'var(--amber)' : undefined }}>{show(v)}</span>}</td>
                           <td className="small muted">{f.unit}</td>
-                          <td className="small muted">{visit.updated_at ? 'Visit record (corrected)' : 'Visit record'}<div>by {visit.created_by}</div></td>
-                          <td className="small muted">{date(visit.visit_date)}</td>
+                          <td className="small muted">{visit.provenance[f.name]?.source
+                            ?? (visit.updated_at ? 'Visit record (corrected)' : 'Visit record')}<div>by {visit.created_by}</div></td>
+                          <td className="small muted">{date(visit.provenance[f.name]?.date ?? visit.visit_date)}</td>
                           <td className="small muted">{f.low} to {f.high}</td>
                         </tr>
                       );
                     }))}
                   </tbody>
                 </table>
+                {Object.keys(visit.vitals).length > 0 && (
+                  <div className="stack" style={{ gap: '0.3rem' }}>
+                    <h3>Vitals (hospital nursing desk)</h3>
+                    <p className="small secondary">{Object.entries(visit.vitals).map(([k, v]) => `${VITAL_LABELS[k] ?? k} ${v}`).join(' · ')}</p>
+                  </div>
+                )}
               </>
             )}
             {mode === 'view' && !visit && <p className="muted">No visits yet. Use "+ New visit" to record one.</p>}
@@ -366,13 +415,6 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
                       <input className="input" type="date" value={draftDate} onChange={(e) => setDraftDate(e.target.value)} />
                     </label>
                   )}
-                  <label className="field">Recorded clinical stage
-                    <select className="input" value={draftStage} onChange={(e) => setDraftStage(e.target.value as Stage)}>
-                      <option value="CN">{STAGE_LABELS.CN}</option>
-                      <option value="MCI">{STAGE_LABELS.MCI}</option>
-                      <option value="AD">{STAGE_LABELS.AD}</option>
-                    </select>
-                  </label>
                 </div>
                 {mode === 'new-visit' && patient.visits.length > 0 && (
                   <div>
@@ -432,7 +474,7 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
                                                                        preview={Boolean(preview)} full onViewData={() => setSection('clinical')} />}
                 {shown.results.staging && (
                   <div className={shown.results.progression ? 'well' : ''}>
-                    {shown.results.progression && <div className="small muted">Staging model (pipeline check)</div>}
+                    {shown.results.progression && <div className="small muted">Current stage: what influenced it</div>}
                     <StagingPanel result={shown.results.staging} />
                   </div>
                 )}
@@ -456,13 +498,13 @@ export const PatientWorkspace: React.FC<{ patientId: number; onBack: () => void 
             )}
             <table className="table">
               <thead>
-                <tr><th>Visit</th><th>Stage</th>{TREND_FIELDS.map(([f, label]) => <th key={f} className="num">{label}</th>)}<th>Risk</th></tr>
+                <tr><th>Visit</th><th>Estimated stage</th>{TREND_FIELDS.map(([f, label]) => <th key={f} className="num">{label}</th>)}<th>Risk</th></tr>
               </thead>
               <tbody>
                 {history.map(({ visit: v, assessment: a }) => (
                   <tr key={v.id} className="clickable" onClick={() => { selectVisit(v.id); setSection('overview'); }}>
                     <td style={{ whiteSpace: 'nowrap' }}>{date(v.visit_date)}</td>
-                    <td className="small">{v.clinical_stage}</td>
+                    <td className="small">{a?.result.results.staging ? STAGE_LABELS[a.result.results.staging.category] ?? a.result.results.staging.category : '-'}</td>
                     {TREND_FIELDS.map(([f]) => <td key={f} className="num">{show(v.values[f])}</td>)}
                     <td>{a?.result.results.progression ? <RiskBadge risk={a.result.results.progression.risk} category={a.result.results.progression.category} /> : '-'}</td>
                   </tr>

@@ -1,0 +1,210 @@
+{
+  "version": "1.10",
+  "trained": "2026-10-12",
+  "scenarios": {
+    "all tests": {
+      "**single network, 5-seed ensemble**": {
+        "stage": {
+          "accuracy": 0.8677966101694915,
+          "balanced_accuracy": 0.8746531288619256,
+          "auc": 0.9728358956070805
+        },
+        "risk_12m_mci": {
+          "auc": 0.8685282140779523,
+          "balanced_accuracy": 0.7823346907116541,
+          "accuracy": 0.6743119266055045,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.8864734299516908,
+          "balanced_accuracy": 0.8231884057971014,
+          "accuracy": 0.7790055248618785,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.5993045568466187
+      },
+      "two separate networks (today's platform design)": {
+        "stage": {
+          "accuracy": 0.8830508474576271,
+          "balanced_accuracy": 0.8909434333220987,
+          "auc": 0.9775531936596114
+        },
+        "risk_12m_mci": {
+          "auc": 0.8630987007950359,
+          "balanced_accuracy": 0.7849524917587745,
+          "accuracy": 0.6788990825688074,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.8964573268921096,
+          "balanced_accuracy": 0.8315619967793881,
+          "accuracy": 0.8342541436464088,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.7745556235313416
+      },
+      "logistic regression (three separate models)": {
+        "stage": {
+          "accuracy": 0.8864406779661017,
+          "balanced_accuracy": 0.870699921357151,
+          "auc": 0.9772724922512527
+        },
+        "risk_12m_mci": {
+          "auc": 0.8512701182858251,
+          "balanced_accuracy": 0.7898002714756642,
+          "accuracy": 0.7431192660550459,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.8966183574879227,
+          "balanced_accuracy": 0.8061191626409018,
+          "accuracy": 0.8176795580110497,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.6581599116325378
+      }
+    },
+    "without MMSE and CDR-SB (they define the ADNI diagnosis)": {
+      "**single network, 5-seed ensemble**": {
+        "stage": {
+          "accuracy": 0.6322033898305085,
+          "balanced_accuracy": 0.5768874283788338,
+          "auc": 0.8789678574667489
+        },
+        "risk_12m_mci": {
+          "auc": 0.8501066511537716,
+          "balanced_accuracy": 0.7928058949001358,
+          "accuracy": 0.6926605504587156,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.8967793880837358,
+          "balanced_accuracy": 0.8243961352657005,
+          "accuracy": 0.8342541436464088,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.7804719805717468
+      },
+      "two separate networks (today's platform design)": {
+        "stage": {
+          "accuracy": 0.5474576271186441,
+          "balanced_accuracy": 0.45605409504550054,
+          "auc": 0.8557019350452993
+        },
+        "risk_12m_mci": {
+          "auc": 0.8537909637386077,
+          "balanced_accuracy": 0.7901880938530152,
+          "accuracy": 0.6880733944954128,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.9035426731078905,
+          "balanced_accuracy": 0.748792270531401,
+          "accuracy": 0.8176795580110497,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.8412649035453796
+      },
+      "logistic regression (three separate models)": {
+        "stage": {
+          "accuracy": 0.6440677966101694,
+          "balanced_accuracy": 0.5491110549376476,
+          "auc": 0.8906515995127894
+        },
+        "risk_12m_mci": {
+          "auc": 0.8355633120031025,
+          "balanced_accuracy": 0.7237735117316269,
+          "accuracy": 0.7110091743119266,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.8999999999999999,
+          "balanced_accuracy": 0.7885668276972625,
+          "accuracy": 0.8342541436464088,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.7227804064750671
+      }
+    },
+    "MRI + demographics only": {
+      "**single network, 5-seed ensemble**": {
+        "stage": {
+          "accuracy": 0.5169491525423728,
+          "balanced_accuracy": 0.575862262667116,
+          "auc": 0.7378231176910443
+        },
+        "risk_12m_mci": {
+          "auc": 0.7417102966841186,
+          "balanced_accuracy": 0.6607523754120612,
+          "accuracy": 0.6284403669724771,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.7848631239935588,
+          "balanced_accuracy": 0.7263285024154589,
+          "accuracy": 0.7734806629834254,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.7326850891113281
+      },
+      "two separate networks (today's platform design)": {
+        "stage": {
+          "accuracy": 0.5525423728813559,
+          "balanced_accuracy": 0.5873370969553983,
+          "auc": 0.7639653492394153
+        },
+        "risk_12m_mci": {
+          "auc": 0.7484971882877641,
+          "balanced_accuracy": 0.6371921659879776,
+          "accuracy": 0.5871559633027523,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.7917874396135265,
+          "balanced_accuracy": 0.7265700483091788,
+          "accuracy": 0.7845303867403315,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.7708471417427063
+      },
+      "logistic regression (three separate models)": {
+        "stage": {
+          "accuracy": 0.43389830508474575,
+          "balanced_accuracy": 0.334140826873385,
+          "auc": 0.6171685617234212
+        },
+        "risk_12m_mci": {
+          "auc": 0.6905177428737638,
+          "balanced_accuracy": 0.6865425635059144,
+          "accuracy": 0.7293577981651376,
+          "n": 218,
+          "converters": 27
+        },
+        "risk_24m_mci": {
+          "auc": 0.7838969404186796,
+          "balanced_accuracy": 0.7219001610305957,
+          "accuracy": 0.7348066298342542,
+          "n": 181,
+          "converters": 46
+        },
+        "threshold_24m": 0.4176595211029053
+      }
+    }
+  }
+}
