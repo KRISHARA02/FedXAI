@@ -581,8 +581,7 @@ central training on ADNI (24-month risk AUC 0.888 against 0.886). The risk outpu
 without MMSE and CDR-SB, at 0.897, so it does not rely on the scores that define the diagnosis.
 Differential privacy cost the stage output far more than the risk output.
 
-The DP cost to the stage output comes largely from the smallest hospital, which has only 256
-training patients. The work has other clear limits. On the data side, all clinical models were
+\hlc{The smallest hospital, with only 256 training patients, sets the reported $\varepsilon$.} The work has other clear limits. On the data side, all clinical models were
 trained on ADNI only. Stage accuracy with all tests is partly circular, because MMSE and CDR-SB help
 define the ADNI diagnosis. The heterogeneity study and the privacy sweep use a synthetic cohort. On
 privacy, the reported $\varepsilon$ values are moderate, record-level guarantees that do not cover
