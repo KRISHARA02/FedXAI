@@ -6,10 +6,13 @@
 \usepackage{cite}
 \usepackage{url}
 \usepackage{xcolor}
+\usepackage{soul}
+\sethlcolor{yellow}
 \renewcommand{\IEEEkeywordsname}{Keywords}
 
-% Yellow highlighter for values corrected against the training outputs.
-\newcommand{\hlc}[1]{{\setlength{\fboxsep}{1pt}\colorbox{yellow}{#1}}}
+% Yellow highlighter (line-breaking) for text corrected against the training outputs.
+% Math inside it must be wrapped in \mbox, e.g. \hlc{\mbox{$E = 1$} (DP)}.
+\DeclareRobustCommand{\hlc}[1]{\hl{#1}}
 
 % Second row of authors in the IEEEtran conference author block.
 \makeatletter
@@ -68,7 +71,7 @@ both outputs. On ADNI data split across three hospital nodes, federated training
 training, with a 24-month risk AUC of 0.888 against 0.886 on MCI patients. DP at
 $\varepsilon \le 3.97$ lowers this AUC to 0.811 and stage accuracy from 88.0\% to 69.7\%. When MMSE
 and CDR-SB, which ADNI uses to assign the diagnosis, are removed, the 24-month AUC stays at 0.897.
-With one local epoch, FedProx, SCAFFOLD and our adaptive variant perform the same as FedAvg. On MRI, a
+With one local epoch, FedProx, SCAFFOLD and our adaptive variant perform the same as FedAvg \hlc{on a synthetic cohort}. On MRI, a
 pretrained 3D ResNet-10 reaches a three-class balanced accuracy of only 0.456, and 2.7\% of its top
 Grad-CAM voxels fall inside AD-related regions against 1.5\% by chance. Models on FreeSurfer regional
 measures do better, with 64.0\% three-class accuracy and 94.3\% accuracy for CN versus AD.
@@ -255,7 +258,7 @@ later fails, the system can roll back to the previous one.
 \subsection{Imaging models}
 A 3D ResNet-10 pretrained with MedicalNet (Med3D)~\cite{med3d} encodes an $80^3$ MRI into a
 512-dimensional vector. A small MLP encodes age, sex, \hlc{a missing-age flag, the scan's sequence
-type (T1, FLAIR, T2$^*$, \ldots)} and 338 intensity-based atlas-region features
+type (T1, FLAIR, \mbox{T2$^*$}, etc.)} and 338 intensity-based atlas-region features
 into 64 dimensions. The two vectors are concatenated, and a fully connected layer classifies the scan
 as CN, MCI or AD. For comparison, we also train classical models on FreeSurfer regional measures from
 ADNI and OASIS-1: logistic regression, an RBF SVM, a random forest, gradient boosting and an
@@ -351,7 +354,7 @@ datasets measures how consistent the maps are across cohorts.
 Parameter & Configuration \\
 \midrule
 Two-head network (fed.) & $54 \to 64 \to 32$, heads $32 \to 3$ and $32 \to 2$; SGD, $\eta = 0.05$,
-batch 16, \hlc{$E = 1$ (DP), 2 (no DP)}, $R = 30$ \\
+batch 16, \hlc{\mbox{$E = 1$} (DP), 2 (no DP)}, $R = 30$ \\
 Two-head network (central) & trunk $256 \to 128$, average of 5 copies; AdamW, $\eta = 10^{-3}$,
 batch 64 \\
 Binary / 3-class & MLP $54 \to 32 \to 2$ or $3$; SGD, $\eta = 0.05$, $E = 1$, $R = 10$ \\
@@ -363,7 +366,7 @@ Image model & 3D ResNet-10 (MedicalNet); AdamW, one-cycle, 30 epochs, batch 8, l
 \end{table}
 
 \begin{table}[t]
-\caption{Single Network on 590 Held-Out ADNI Patients}
+\caption{Single Network on 590 Held-Out ADNI Patients \hlc{(Real Data)}}
 \label{tab:single}
 \centering
 \footnotesize
@@ -401,7 +404,7 @@ Table~\ref{tab:single} shows that federated training without noise costs nothing
 accuracy is 88.0\% against 86.8\% for central training, and the 24-month risk AUC is 0.888 against
 0.886, even though the federated nodes train on fewer patients. With DP-SGD at $\varepsilon \le 3.97$,
 stage accuracy falls by 18.3 points to 69.7\%, while the 24-month AUC falls by 0.077 to 0.811. The
-stage output therefore pays more for privacy than the risk output. When all tests are available, the
+stage output therefore pays more for privacy than the risk output\hlc{, although in AUC terms the two losses are similar (stage AUC \mbox{$-0.101$} against risk AUC \mbox{$-0.077$})}. When all tests are available, the
 central network never confuses CN with AD, and every error it makes involves MCI. In this setting the
 two-head network is within about 2 points of two separate networks and of logistic regression, which
 is inside the 1--4 point spread between seeds. When key tests are missing, it does clearly better
@@ -442,7 +445,7 @@ FedAvg without DP on the same inputs (0.759 for 27 inputs, 0.727 for 19).}
 \end{table}
 
 \begin{table}[t]
-\caption{Imaging Performance (Held-Out Patients)}
+\caption{Imaging Performance (Held-Out Patients, \hlc{Real Data})}
 \label{tab:imaging}
 \centering
 \footnotesize
@@ -480,7 +483,7 @@ FreeSurfer works at full resolution, while our CNN sees about 3\,mm voxels and a
 contrasts. This is why the platform passes FastSurfer measures to the clinical network rather than
 using the CNN.
 
-\subsection{Heterogeneity and aggregation algorithms}
+\subsection{Heterogeneity and aggregation algorithms \hlc{(synthetic)}}
 Table~\ref{tab:het} shows FedAvg on the synthetic cohort. Moderate non-IID data costs little: PR-AUC
 falls by only 0.012. Quantity skew lowers it by 0.028 and strong non-IID by 0.047. The severe setting
 is the worst, with PR-AUC falling by 0.091, from 0.758 to 0.667, and F1 falling from 0.671 to 0.594.
@@ -511,7 +514,7 @@ Severe   & 0.826 & 0.667 & 0.594 & 0.776 & 0.692 & $-0.091$ \\
 
 The aggregation algorithms tie on almost every setting. FedProx with $\mu = 0.01$ matches FedAvg to
 three decimals. SCAFFOLD and FedXAI-Adaptive are \hlc{within 0.001 of FedAvg, except under quantity
-skew (0.009 lower, $p = 0.13$) and with DP on the synthetic sites cohort (0.012 lower)}. The proximal term explains
+skew (0.009 lower, \mbox{$p = 0.13$}) and with DP on the synthetic sites cohort (0.012 lower)}. The proximal term explains
 this. With one local epoch and $\eta = 0.05$, each step moves the weights only a fraction $\eta\mu$
 of the way back towards the global model: 0.05\% at $\mu = 0.01$ and at most 0.5\% at $\mu = 0.1$.
 % CHECK: the mu = 1 / 5 sweep (0.679, 0.648) is not in the repo; 0.683 matches the sites-cohort no-DP result.
@@ -529,7 +532,7 @@ proximal term itself, not from adapting $\mu$ per hospital, and we claim no bene
 controller. Five local epochs also mean five times as many DP-SGD steps per round, which raises
 $\varepsilon$ for the same number of rounds.
 
-\subsection{Privacy-utility trade-off}
+\subsection{Privacy-utility trade-off \hlc{(synthetic)}}
 Under strong non-IID data, PR-AUC stays within 0.011 of the no-DP value up to $\sigma = 1.8$
 ($\varepsilon = 4.9$) and drops by 0.043 at $\sigma = 3.0$ (Table~\ref{tab:privacy}). Under severe
 heterogeneity, the cost grows with every step in $\sigma$, reaching 0.103 at $\sigma = 3.0$. The
@@ -539,19 +542,19 @@ $\varepsilon = 4.9$, while severe heterogeneity loses 0.103 at $\varepsilon = 4.
 therefore cheap under strong non-IID data and expensive under severe heterogeneity.
 
 \subsection{Explanation stability and localisation}
-SHAP rankings agree well between sites, with $\rho = 0.915$ without DP and 0.911 with DP, so the
+\hlc{On the synthetic sites cohort,} SHAP rankings agree well between sites, with $\rho = 0.915$ without DP and 0.911 with DP, so the
 shared model ranks features consistently across the sites' data. Agreement between independent
 training runs is much lower: 0.506 without DP and 0.233 with DP. A single model's ranking is
 therefore not very reproducible, especially under DP, and rankings should be averaged over several
 runs before anyone reads them clinically.
 
-Grad-CAM maps overlap AD regions only modestly. Of the top voxels, 2.7\% lie inside the mask against
+\hlc{On real MRI,} Grad-CAM maps overlap AD regions only modestly. Of the top voxels, 2.7\% lie inside the mask against
 1.5\% expected by chance, a ratio of about 1.8. The maps are fairly consistent across datasets (IoU
 0.415), which suggests the model attends to similar locations in every cohort but not necessarily to
 clinically relevant ones. These scores come from a test set that mixes T1 scans with other contrasts.
 
 \begin{table}[t]
-\caption{Privacy-Utility Trade-Off (FedXAI-Adaptive)}
+\caption{Privacy-Utility Trade-Off (FedXAI-Adaptive, \hlc{Synthetic})}
 \label{tab:privacy}
 \centering
 \footnotesize
@@ -579,9 +582,9 @@ FedXAI trains one network across hospitals without moving patient records, and t
 both the stage and the dementia risk from whatever tests a patient has. Federated training matched
 central training on ADNI (24-month risk AUC 0.888 against 0.886). The risk output also kept its AUC
 without MMSE and CDR-SB, at 0.897, so it does not rely on the scores that define the diagnosis.
-Differential privacy cost the stage output far more than the risk output.
+Differential privacy cost \hlc{stage accuracy} far more than the risk output\hlc{, although the stage AUC fell by a similar amount}.
 
-\hlc{The smallest hospital, with only 256 training patients, sets the reported $\varepsilon$.} The work has other clear limits. On the data side, all clinical models were
+\hlc{The smallest hospital, with only 256 training patients, sets the reported \mbox{$\varepsilon$}.} The work has other clear limits. On the data side, all clinical models were
 trained on ADNI only. Stage accuracy with all tests is partly circular, because MMSE and CDR-SB help
 define the ADNI diagnosis. The heterogeneity study and the privacy sweep use a synthetic cohort. On
 privacy, the reported $\varepsilon$ values are moderate, record-level guarantees that do not cover

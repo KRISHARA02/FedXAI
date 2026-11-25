@@ -1,0 +1,136 @@
+{
+ "features": [
+  "age",
+  "sex",
+  "education_years",
+  "mmse",
+  "moca",
+  "adas_cog13",
+  "cdr_sb",
+  "faq",
+  "ravlt_immediate",
+  "ravlt_forgetting",
+  "apoe4",
+  "csf_abeta42",
+  "csf_ptau181",
+  "csf_ttau",
+  "plasma_ptau217",
+  "hippocampus",
+  "entorhinal",
+  "ventricles",
+  "whole_brain",
+  "amygdala",
+  "entorhinal_thickness",
+  "parahippocampal_thickness",
+  "fusiform_thickness",
+  "inferior_temporal_thickness",
+  "middle_temporal_thickness",
+  "precuneus_thickness",
+  "inferior_parietal_thickness"
+ ],
+ "orderings": 64,
+ "seeds": [
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  18,
+  19
+ ],
+ "by_sigma": {
+  "none": {
+   "epsilon": Infinity,
+   "pr_auc": 0.6831707435855475,
+   "between_runs_rho": 0.5244471577804912,
+   "between_sites_rho": 0.925172975172975,
+   "rho_to_noDP_consensus": 0.6961538461538461,
+   "rho_to_noDP_consensus_sd": 0.12637184040913993,
+   "top5_overlap_with_noDP": 0.6199999999999999,
+   "averaged_half_vs_half_rho": 0.9041514041514042,
+   "averaged_rho_to_noDP_consensus": 0.9999999999999999,
+   "top5_features": [
+    "apoe4",
+    "faq",
+    "sex",
+    "hippocampus",
+    "cdr_sb"
+   ]
+  },
+  "0.8": {
+   "epsilon": 17.055,
+   "pr_auc": 0.6741352053883858,
+   "between_runs_rho": 0.38644688644688646,
+   "between_sites_rho": 0.9257427757427755,
+   "rho_to_noDP_consensus": 0.6069597069597069,
+   "rho_to_noDP_consensus_sd": 0.11697414030026174,
+   "top5_overlap_with_noDP": 0.5399999999999999,
+   "averaged_half_vs_half_rho": 0.7356532356532356,
+   "averaged_rho_to_noDP_consensus": 0.9163614163614163,
+   "top5_features": [
+    "apoe4",
+    "faq",
+    "sex",
+    "ventricles",
+    "hippocampus"
+   ]
+  },
+  "1.2": {
+   "epsilon": 8.062,
+   "pr_auc": 0.6686023406106367,
+   "between_runs_rho": 0.3364943698277032,
+   "between_sites_rho": 0.926149776149776,
+   "rho_to_noDP_consensus": 0.5416361416361417,
+   "rho_to_noDP_consensus_sd": 0.13330825994951165,
+   "top5_overlap_with_noDP": 0.5199999999999999,
+   "averaged_half_vs_half_rho": 0.6404151404151404,
+   "averaged_rho_to_noDP_consensus": 0.8241758241758241,
+   "top5_features": [
+    "apoe4",
+    "sex",
+    "faq",
+    "ventricles",
+    "hippocampus"
+   ]
+  },
+  "1.8": {
+   "epsilon": 4.343000000000001,
+   "pr_auc": 0.6550368167685553,
+   "between_runs_rho": 0.2008818342151675,
+   "between_sites_rho": 0.9236060236060235,
+   "rho_to_noDP_consensus": 0.3589743589743589,
+   "rho_to_noDP_consensus_sd": 0.15333574912974604,
+   "top5_overlap_with_noDP": 0.48,
+   "averaged_half_vs_half_rho": 0.5018315018315018,
+   "averaged_rho_to_noDP_consensus": 0.6733821733821733,
+   "top5_features": [
+    "faq",
+    "apoe4",
+    "sex",
+    "ventricles",
+    "hippocampus"
+   ]
+  },
+  "3.0": {
+   "epsilon": 2.2860000000000005,
+   "pr_auc": 0.6098726389460155,
+   "between_runs_rho": 0.1418260751594085,
+   "between_sites_rho": 0.9130850630850631,
+   "rho_to_noDP_consensus": 0.1548229548229548,
+   "rho_to_noDP_consensus_sd": 0.12597540345634414,
+   "top5_overlap_with_noDP": 0.36,
+   "averaged_half_vs_half_rho": 0.4548229548229548,
+   "averaged_rho_to_noDP_consensus": 0.35347985347985345,
+   "top5_features": [
+    "apoe4",
+    "faq",
+    "sex",
+    "ventricles",
+    "hippocampus"
+   ]
+  }
+ }
+}
