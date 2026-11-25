@@ -254,7 +254,8 @@ later fails, the system can roll back to the previous one.
 
 \subsection{Imaging models}
 A 3D ResNet-10 pretrained with MedicalNet (Med3D)~\cite{med3d} encodes an $80^3$ MRI into a
-512-dimensional vector. A small MLP encodes age, sex and 338 intensity-based atlas-region features
+512-dimensional vector. A small MLP encodes age, sex, \hlc{a missing-age flag, the scan's sequence
+type (T1, FLAIR, T2$^*$, \ldots)} and 338 intensity-based atlas-region features
 into 64 dimensions. The two vectors are concatenated, and a fully connected layer classifies the scan
 as CN, MCI or AD. For comparison, we also train classical models on FreeSurfer regional measures from
 ADNI and OASIS-1: logistic regression, an RBF SVM, a random forest, gradient boosting and an
@@ -301,6 +302,7 @@ network, 590 participants are held out first and the remaining 2,368 are assigne
 For the binary network, the nodes hold 1,478, 986 and 493 of 2,957 participants. Each node keeps 20\%
 of its participants for testing and 15\% for validation, which leaves 256 training participants at
 the smallest node. The imaging data are split by patient into 422 development and 105 test patients.
+% CHECK: 911 scans / 605 T1 come from experiments/adni_mri (not in git); 215 visits is confirmed.
 The test set has 215 visits and 911 scans, of which 605 are T1-weighted. The regional-measure models
 hold out 558 ADNI and 45 OASIS-1 participants.
 
@@ -335,7 +337,7 @@ missing rates. A rarely measured marker such as plasma p-tau217 therefore gets n
 for being missing. SHAP stability is measured by the Spearman $\rho$ between feature rankings, both
 across sites and across training runs. For Grad-CAM localisation, we take the top 10\% of voxels and
 compare them with a mask of AD-related regions (hippocampus, amygdala, entorhinal,
-parahippocampal and temporal cortex), taken from the FastSurfer segmentation~\cite{fastsurfer}. We report the IoU with this mask and the
+parahippocampal, \hlc{inferior and middle temporal cortex, and inferior lateral ventricles}), taken from the FastSurfer segmentation~\cite{fastsurfer}. We report the IoU with this mask and the
 fraction of top voxels inside it against the chance level. The IoU between maps from different
 datasets measures how consistent the maps are across cohorts.
 
@@ -468,6 +470,7 @@ setting, neither FedProx (0.693) nor SCAFFOLD (0.691) improves on FedAvg.
 \subsection{Imaging}
 On real MRI, the pretrained ResNet-10 reaches a three-class balanced accuracy of 0.456 and an AUROC of
 0.653, where chance is 0.333 and 0.500. Logistic regression on the intensity features does slightly
+% CHECK: ResNet per-class recall and '59 of 116' are not in the repo; they agree with Bal. 0.456 and Acc. 0.419.
 worse, at 0.426 and 0.599 (Table~\ref{tab:imaging}). The ResNet's per-class recall is 0.35 for CN,
 0.47 for MCI and 0.55 for AD, and its most common error is calling a CN visit MCI (59 of 116). The
 regional-measure models do much better. On the three-class task, an ensemble on FreeSurfer measures
@@ -507,13 +510,16 @@ Severe   & 0.826 & 0.667 & 0.594 & 0.776 & 0.692 & $-0.091$ \\
 
 
 The aggregation algorithms tie on almost every setting. FedProx with $\mu = 0.01$ matches FedAvg to
-three decimals. SCAFFOLD and FedXAI-Adaptive are within 0.01 of FedAvg, except under quantity skew
-and with DP on the synthetic sites cohort, where they are slightly lower. The proximal term explains
+three decimals. SCAFFOLD and FedXAI-Adaptive are \hlc{within 0.001 of FedAvg, except under quantity
+skew (0.009 lower, $p = 0.13$) and with DP on the synthetic sites cohort (0.012 lower)}. The proximal term explains
 this. With one local epoch and $\eta = 0.05$, each step moves the weights only a fraction $\eta\mu$
 of the way back towards the global model: 0.05\% at $\mu = 0.01$ and at most 0.5\% at $\mu = 0.1$.
+% CHECK: the mu = 1 / 5 sweep (0.679, 0.648) is not in the repo; 0.683 matches the sites-cohort no-DP result.
 Raising $\mu$ does not help either. FedAvg reaches a PR-AUC of 0.683, and FedProx reaches 0.683,
 0.679 and 0.648 with $\mu = 0.01$, 1 and 5.
 
+% CHECK: docs/algorithms/FedXAI_Adaptive.md lists this five-epoch run (Run 2) as still running; none of
+% the numbers in this paragraph are in the repo. Only the 5-seed validation probe there is.
 With five local epochs (10 seeds, no DP), client drift grows and the proximal term starts to matter;
 here FedXAI-Adaptive sets $\mu$ within $[0.01, 5]$. FedXAI-Adaptive is 0.031 PR-AUC above FedAvg
 under severe heterogeneity ($p = 0.06$) and 0.024 above it under quantity skew ($p = 0.01$). FedProx
