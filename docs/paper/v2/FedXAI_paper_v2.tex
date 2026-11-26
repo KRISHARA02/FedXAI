@@ -1,0 +1,668 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{amsmath,amssymb}
+\usepackage[final]{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{soul}
+\sethlcolor{yellow}
+\renewcommand{\IEEEkeywordsname}{Keywords}
+
+% Yellow highlighter for the corrections made after checking the values against the repository.
+% Math inside it must be wrapped in \mbox. To remove all highlighting: \DeclareRobustCommand{\hlc}[1]{#1}
+\DeclareRobustCommand{\hlc}[1]{\hl{#1}}
+
+\makeatletter
+\newcommand{\linebreakand}{%
+  \end{@IEEEauthorhalign}\hfill\mbox{}\par
+  \mbox{}\hfill\begin{@IEEEauthorhalign}}
+\makeatother
+
+\begin{document}
+
+\title{FedXAI: A Privacy-Preserving Explainable Federated Learning Framework for Alzheimer's Disease Diagnosis}
+
+\author{
+\IEEEauthorblockN{Pranjal Shukla}
+\IEEEauthorblockA{Dept. of Computer Science \& Engg.\\
+Ajay Kumar Garg\\Engineering College\\Ghaziabad, UP, India\\
+pranjal23164025@akgec.ac.in}
+\and
+\IEEEauthorblockN{Sahil Kumar}
+\IEEEauthorblockA{Dept. of Computer Science \& Engg.\\
+Ajay Kumar Garg\\Engineering College\\Ghaziabad, UP, India\\
+sahil23154057@akgec.ac.in}
+\and
+\IEEEauthorblockN{Sneha Gupta}
+\IEEEauthorblockA{Dept. of Computer Science \& Engg.\\
+Ajay Kumar Garg\\Engineering College\\Ghaziabad, UP, India\\
+sneha23154062@akgec.ac.in}
+\linebreakand
+\IEEEauthorblockN{Rishabh Dwivedi}
+\IEEEauthorblockA{Dept. of Computer Science \& Engg.\\
+Ajay Kumar Garg\\Engineering College\\Ghaziabad, UP, India\\
+rishabh23154108@akgec.ac.in}
+\and
+\IEEEauthorblockN{Vivek Agarwal}
+\IEEEauthorblockA{Dept. of Computer Science \& Engg.\\
+Ajay Kumar Garg\\Engineering College\\Ghaziabad, UP, India\\
+vivekagarwal292@gmail.com}
+\and
+\IEEEauthorblockN{Pawan Kumar}
+\IEEEauthorblockA{Dept. of Computer Science \& Engg.\\
+Ajay Kumar Garg\\Engineering College\\Ghaziabad, UP, India\\
+drpawancse@gmail.com}
+}
+
+\maketitle
+
+\begin{abstract}
+Clinicians diagnose Alzheimer's disease (AD) from a structural MRI read together with cognitive scores,
+demographics and biomarkers. Most deep learning models for AD use one type of input, are trained on data
+pooled at one site and do not explain their predictions. We present FedXAI, a federated framework for AD
+diagnosis with differential privacy and explanations. Its clinical network predicts the current stage (CN,
+MCI or AD) and the risk of dementia within 12 and 24 months from whichever tests a patient has. Hospitals
+train it with Federated Averaging (FedAvg) and DP-SGD, and SHAP explains both outputs. On ADNI data split
+across three hospital nodes, federated training matches central training, with a 24-month risk AUC of 0.888
+against 0.886. DP at $\varepsilon \le 3.97$ lowers stage accuracy from 88.0\% to 69.7\%. Most of this loss
+comes from noise at batch size 16, which pushes MCI patients into CN or AD, and batch 64 recovers it to
+80.2\%. On ADNI sites never seen in training, the risk AUC is 0.842 without DP and 0.835 with DP. Trained
+on ADNI and tested on OASIS-1 without retraining, a regional-measure model separates CN from AD with an AUC
+of 0.881. A 3D CNN on T1-weighted medial temporal crops reaches a three-class balanced accuracy of 0.654.
+\hlc{On a synthetic cohort,} SHAP rankings agree across sites at every privacy level but become less
+reproducible between runs as $\varepsilon$ falls\hlc{, and} FedProx, SCAFFOLD and our adaptive variant
+perform the same as FedAvg with one local epoch.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Federated learning, differential privacy, explainable AI, multi-task learning, missing data, Grad-CAM,
+SHAP, non-IID data, Alzheimer's disease.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Deep learning matches specialists on some medical imaging tasks, but a doctor rarely decides from a scan
+alone. They read it with the patient's cognitive scores and risk factors such as age~\cite{acosta}, and a
+model that sees only the scan misses that context~\cite{adam}. Laws such as HIPAA and GDPR also restrict
+sharing health records, so each hospital often trains on its own small cohort, and deep networks do not
+explain their output, so clinicians cannot check what they rely on~\cite{amann}.
+
+Federated learning (FL) lets hospitals train one model without moving their data: each site sends only
+model parameters, which the server combines with sample-weighted FedAvg~\cite{mcmahan}. Shared parameters
+can still leak information, so FL is often combined with differential privacy (DP)~\cite{abadi}, and client
+data are non-IID because populations and scanners differ~\cite{fedprox}. Grad-CAM~\cite{gradcam} and
+SHAP~\cite{shap} show what a model relies on, but it is less clear whether these explanations stay stable
+under DP noise and across clients. Real patients also arrive with different subsets of tests. Our objectives
+are:
+\begin{itemize}
+\item One clinical network with a shared trunk, a stage head and a monotone risk head ($r_{24} \ge r_{12}$),
+which predicts from incomplete records using missing-value flags and random masking of test groups.
+\item Federated training with DP-SGD, harmonisation and calibration fitted from per-site sums only, and a
+comparison of FedAvg, FedProx, SCAFFOLD and an adaptive variant.
+\item Validation on held-out patients, on ADNI sites never seen in training, and on OASIS, a cohort
+collected at another institution.
+\item An analysis of why DP costs the stage output more, of the MRI classifier's weak baseline, and of SHAP
+and Grad-CAM reliability under different privacy levels, with significance tests and the cost of the
+federation.
+\end{itemize}
+
+\section{Related Work}
+Several AD models combine MRI with clinical data, which generally beats a single
+modality~\cite{acosta,adam}. Qiu et al.~\cite{qiu} linked such a model's decisions to brain regions with
+SHAP, Zhang and Shen~\cite{zhang} predicted diagnosis jointly with clinical scores, and Thung et
+al.~\cite{thung} handled missing ADNI modalities by matrix completion; all train on pooled data. CNNs are
+common for structural MRI~\cite{qiu,fedvc}, pretrained 3D networks such as Med3D~\cite{med3d} help with few
+labelled scans, and Wen et al.~\cite{wen} found that over half the CNN studies they reviewed may have leaked
+data. FedVC-ADDiM~\cite{fedvc} applied FL to AD classification from MRI. FedProx~\cite{fedprox} and
+SCAFFOLD~\cite{scaffold} reduce client drift, DP-SGD~\cite{abadi} limits what updates reveal, and
+distributed ComBat~\cite{dcombat} removes site effects without pooling records. Jahan et al.~\cite{jahan}
+explained a federated multimodal AD model with SHAP, while Jin et al.~\cite{jin} found that none of 16
+heatmap methods reliably reflected a multimodal medical model's decisions.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig_architecture.png}
+\caption{Architecture of FedXAI. Top: each hospital harmonises its records and trains the clinical network
+locally with DP-SGD; only parameters and summary statistics reach the server, which aggregates, calibrates
+and releases a version only if it passes the release checks. Bottom: the imaging models are trained
+centrally on public data, and on the platform FastSurfer turns an uploaded MRI into regional measures for
+the clinical network.}
+\label{fig:arch}
+\end{figure*}
+
+\section{Proposed FedXAI Framework}
+
+\subsection{Problem formulation and site harmonisation}
+Fig.~\ref{fig:arch} shows the framework. Hospital $k$ holds $D_k = \{(x_i, y_i)\}_{i=1}^{n_k}$, where $x_i$
+is one visit and $y_i = (s_i, c_i^{12}, c_i^{24})$, with stage $s_i \in \{\mathrm{CN},\mathrm{MCI},\mathrm{AD}\}$
+and $c_i^h \in \{0,1\}$ recording dementia within $h$ months. A conversion label is unknown when follow-up is
+too short, and unknown labels are left out of the loss. Each record has 27 clinical measurements, any of
+which may be missing. Brain volumes are rescaled to an intracranial volume of 1,500\,cm$^3$ and harmonised
+with a ComBat-style correction~\cite{combat} that removes the shift between sites but keeps the age and sex
+effects:
+\begin{equation}
+x' = \hat{x} + \frac{x - \hat{x} - \gamma_j}{\delta_j}\, \sigma_{\mathrm{pool}}, \qquad
+\hat{x} = \beta_0 + \beta_1(\mathrm{age}-73) + \beta_2\,\mathrm{sex},
+\end{equation}
+where $\gamma_j$ and $\delta_j$ are the mean and SD of site $j$'s residuals and $\sigma_{\mathrm{pool}}$ is
+the pooled within-site SD. Values are then standardised. A missing value is set to 0 and flagged, giving 54
+inputs. All parameters are fitted from per-site sums (counts, sums, sums of squares, $X^\top X$, $X^\top y$),
+so no patient row leaves its hospital.
+
+\subsection{Clinical network}
+A shared trunk (64 and 32 units, ReLU, dropout 0.3) feeds a stage head with three logits and a risk head
+with two outputs $a$ and $b$:
+\begin{equation}
+r_{12} = \operatorname{sigmoid}(a), \qquad r_{24} = \operatorname{sigmoid}\bigl(a + \operatorname{softplus}(b)\bigr),
+\end{equation}
+so $r_{24} \ge r_{12}$ always holds. Batch normalisation is left out because it would break per-example
+clipping. The per-sample loss is
+\begin{equation}
+L_i = w_{s_i}\,\mathrm{CE}(p_i, s_i) + \sum_{h \in \{12,24\}} m_i^h\, \mathrm{BCE}_{\pi_h}(r_h, c_i^h),
+\end{equation}
+where $m_i^h = 1$ when the label at horizon $h$ is known, $w$ up-weights rare stages and $\pi_h$ up-weights
+converters. In each batch, one test group (cognitive, genetic and fluid, MRI volumes or thickness) is masked
+for half the samples. The central reference is wider ($256 \to 128$) and averages five seeds. An earlier
+single-task MLP ($54 \to 32 \to 2$) is used for the binary MCI-to-AD task and the synthetic experiments.
+
+\subsection{DP-SGD, aggregation and calibration}
+Each hospital trains with DP-SGD~\cite{abadi}:
+\begin{equation}
+\bar{g}_i = \frac{g_i}{\max(1, \|g_i\|_2 / C)}, \qquad
+\tilde{g} = \frac{1}{|B|}\Bigl(\sum_{i \in B} \bar{g}_i + \mathcal{N}(0, \sigma^2 C^2 I)\Bigr),
+\end{equation}
+with $C = 2.0$, $\delta = 10^{-5}$ and $\sigma = 1.8$ (binary) or 2.0 (two-head). Our R\'enyi DP accountant
+for the sampled Gaussian mechanism~\cite{mironov} gives
+$\varepsilon_k = \min_\alpha [T_k\,\mathrm{RDP}_k(\alpha) + \log(1/\delta)/(\alpha - 1)]$ over
+$\alpha \in \{2,\dots,128\}$ for $T_k$ steps at sampling rate $q_k = |B|/n_k$. We report the largest
+$\varepsilon_k$, which comes from the smallest hospital: 3.97 for the two-head network and 4.57 for the
+binary one. The bound assumes Poisson sampling while training uses shuffled batches, so these values are
+approximate. The guarantee is record-level against an honest-but-curious server, so a patient with $v$
+visits is protected at about $v\varepsilon$; the two-head network uses one baseline visit per patient. It
+does not cover the un-noised shared statistics or the imaging models, and there is no secure aggregation.
+
+The server aggregates with sample-weighted FedAvg,
+$W_{t+1} = \sum_{k \in S_t} \frac{n_k}{\sum_{j \in S_t} n_j} W_{t+1}^k$. We compare it with
+FedProx~\cite{fedprox}, SCAFFOLD~\cite{scaffold} and FedXAI-Adaptive, whose local gradient is
+$g = \nabla F_k(w) - c_k + c + \mu_{k,t}(w - W_t)$, with SCAFFOLD control variates $c_k$, $c$ and a proximal
+strength $\mu_{k,t}$ mapped from a score $Q_{k,t} = 0.4\,U_{k,t} + 0.4\,H_{k,t} + 0.2\,A_{k,t}$ of update
+drift, Jensen--Shannon heterogeneity and direction disagreement, smoothed with an exponential moving average
+($\lambda = 0.3$). After training, the server fits temperature scaling~\cite{guo} to the stage head and Platt
+scaling~\cite{platt} to each risk horizon from per-site sums, and sets the risk threshold to the lowest value
+with pooled validation specificity of at least 0.70. A version is released only if no hospital loses more
+than 0.02, the largest $\varepsilon$ is at most 5 and its Ed25519 signature is valid.
+
+\subsection{Imaging models and deployment}
+A 3D ResNet-10 pretrained with MedicalNet (Med3D)~\cite{med3d} encodes an MRI into 512 dimensions, a small
+MLP encodes age, sex and 338 atlas-region intensity features into 64, and a fully connected layer classifies
+CN, MCI or AD. We also train logistic regression, an RBF SVM, a random forest, gradient boosting and an
+ensemble on FreeSurfer regional measures, chosen by five repeats of five-fold cross-validation. The research
+platform imports a visit through HL7 FHIR R4, runs FastSurfer~\cite{fastsurfer} on any uploaded T1 scan, and
+returns the stage, both risks and their SHAP explanations. It is not intended for clinical diagnosis.
+
+\section{Experimental Setup}
+
+\subsection{Datasets}
+\emph{Real data.} The clinical data come from ADNI~\cite{adni} (ADNIMERGE), one baseline visit per
+participant: 2,958 participants (CN 1,203, MCI 1,292, AD 463) with 27 inputs covering demographics,
+cognitive tests (MMSE, MoCA, ADAS-Cog13, CDR-SB, FAQ, RAVLT), genetic and fluid markers (APOE $\varepsilon4$,
+CSF A$\beta$42, p-tau181, total tau, plasma p-tau217), five ICV-adjusted volumes and seven thickness
+measures. A 19-input subset leaves out the amygdala and thickness measures. The binary task uses the 929 MCI
+participants with a known 24-month outcome (26.8\% converters). MRI scans come from ADNI, OASIS-1 and
+OASIS-2~\cite{oasis1,oasis2}, affinely registered, skull-stripped and cropped to $80^3$ (about 3\,mm).
+FreeSurfer measures are available for 2,793 ADNI and 226 OASIS-1 participants. OASIS was collected at
+Washington University in St.~Louis on a single 1.5\,T Siemens Vision scanner from a community and
+memory-clinic sample, while ADNI uses 1.5\,T and 3\,T GE, Siemens and Philips scanners at 73 sites with trial
+screening. No participant is in both. OASIS has no MCI category, so we label CDR 0 as CN, CDR 0.5 as
+impaired and CDR 1 or above as AD.
+
+\emph{Synthetic data.} A generator draws a latent diagnosis, demographics, APOE, amyloid and a severity
+score, with measurements linear in these plus noise and MCI conversion following
+$\operatorname{logit} P = -1.8 + b_k + 1.3\,\mathrm{amyloid} + 0.35\,\mathrm{APOE4} + 0.04(\mathrm{age} - 73)$.
+Five settings (IID, moderate and strong non-IID, quantity skew with 1,000, 500 and 200 patients, and severe)
+vary hospital size, diagnosis mix, conversion shift, scanner bias and missingness. These results show how the
+algorithms behave, not clinical accuracy, and every results subsection and table states whether it uses real
+or synthetic data.
+
+\subsection{Training and evaluation}
+The federation is our own PyTorch implementation, with all hospitals simulated in one process. Whole ADNI
+sites are grouped into three nodes of 30, 26 and 17 sites. For the two-head network, 590 participants are
+held out first and the other 2,368 are assigned to nodes by site. For the binary network, the nodes hold
+1,478, 986 and 493 of 2,957 participants, each keeping 20\% for testing and 15\% for validation. The two-head
+network trains for 30 rounds of \hlc{one local epoch with DP and two without DP} (SGD, $\eta = 0.05$, batch
+16), its central reference with AdamW ($\eta = 10^{-3}$, batch 64), the binary network for 10 rounds and the
+synthetic studies for 20. The imaging data are split by patient into 422 development and 105 test patients
+(911 test scans, 605 of them T1). The ResNet is fine-tuned for 30 epochs (AdamW, batch 8, one-cycle schedule,
+label smoothing 0.1). All scores are on held-out patients. Stage is scored by accuracy, balanced accuracy and
+macro AUC, and risk by AUC and balanced accuracy on MCI patients (181 with a known 24-month outcome, 46
+converters). Tasks with few converters also report PR-AUC. Because MMSE and CDR-SB help define the ADNI
+diagnosis, the two-head network is also scored without them and with MRI and demographics only. We give 95\%
+bootstrap intervals (1,000 resamples), compare AUCs with the DeLong test~\cite{delong} and paired accuracies
+with McNemar's test~\cite{mcnemar}, and time all operations on an Intel Core i7-13700K CPU with 32\,GB RAM and
+an NVIDIA GeForce RTX GPU.
+
+\subsection{Unseen sites and external validation}
+In leave-one-node-out validation, the federation trains on two nodes and is tested on every participant of
+the third, and each node is held out once. In leave-site-out validation, 15 whole ADNI sites (592
+participants, 186 MCI patients with a known 24-month outcome) are set aside, and the other 58 sites form the
+nodes. The held-out data contribute nothing to training, harmonisation or calibration. Both tests are run
+without DP and with DP-SGD ($\sigma = 1.8$, batch 16).
+
+For external validation, the regional-measure model is trained on all 2,793 ADNI participants and tested on
+all 226 OASIS-1 participants without retraining, using 175 shared measures. Features are used raw or
+z-scored to each cohort's own CN participants; the second option needs labelled controls from the new site,
+so it is local calibration, not a zero-shot test. \hlc{The intensity-feature logistic model is trained on each
+cohort and tested on the others, by cross-validation on development patients.} Finally, OASIS joins the
+federation as a fourth client, with no fluid markers, a different scanner and CDR-based labels.
+
+\subsection{Explanations and their evaluation}
+We compute 3D Grad-CAM~\cite{gradcam} at the last residual stage and SHAP~\cite{shap} by sampling antithetic
+feature orderings. A removed feature takes the value and flag of a consortium-average reference patient, so a
+rarely measured marker gets no attribution just for being missing. SHAP stability is the Spearman $\rho$
+between rankings across sites and across training runs. For localisation, we compare the top 10\% of
+Grad-CAM voxels with a FastSurfer mask of AD-related regions (hippocampus, amygdala, entorhinal,
+parahippocampal and temporal cortex). We repeat SHAP for the binary network \hlc{on the synthetic cohort} at
+$\sigma \in \{0, 1.2, 1.8, 2.5\}$ and add the top-five Jaccard overlap and a faithfulness score, the change in
+predicted risk when the top five features are replaced with reference values. The CNN is trained without DP,
+so we check Grad-CAM with the model-randomisation test~\cite{adebayo}.
+
+\begin{table}[t]
+\caption{Two-Head Network on 590 Held-Out ADNI Patients (Real)}
+\label{tab:single}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Stage} & \multicolumn{1}{c}{12\,m} & \multicolumn{2}{c}{24\,m} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-5}\cmidrule(l){6-7}
+Training & Acc. & Bal. & AUC & AUC & AUC & Bal. \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{All tests}} \\
+\quad Central, no DP & 0.868 & 0.875 & 0.973 & 0.869 & 0.886 & 0.823 \\
+\quad FedAvg, no DP  & 0.880 & 0.882 & 0.976 & 0.850 & 0.888 & 0.815 \\
+\quad FedAvg + DP    & 0.697 & 0.748 & 0.875 & 0.778 & 0.811 & 0.746 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Without MMSE and CDR-SB}} \\
+\quad Central, no DP & 0.632 & 0.577 & 0.879 & 0.850 & 0.897 & 0.824 \\
+\quad FedAvg, no DP  & 0.559 & 0.521 & 0.835 & 0.837 & 0.887 & 0.815 \\
+\quad FedAvg + DP    & 0.639 & 0.653 & 0.796 & 0.705 & 0.760 & 0.700 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{MRI and demographics only}} \\
+\quad Central, no DP & 0.517 & 0.576 & 0.738 & 0.742 & 0.785 & 0.726 \\
+\quad FedAvg, no DP  & 0.564 & 0.590 & 0.754 & 0.710 & 0.771 & 0.593 \\
+\quad FedAvg + DP    & 0.527 & 0.532 & 0.690 & 0.692 & 0.767 & 0.703 \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{0.95\columnwidth}{\scriptsize Risk AUCs on MCI patients. DP: $\varepsilon \le 3.97$, $\delta = 10^{-5}$.}
+\end{table}
+
+\begin{table}[t]
+\caption{Why DP Costs the Stage Output More (Real ADNI)}
+\label{tab:dpwhy}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Configuration & $\sigma C/|B|$ & $\varepsilon$ & Bal. & Acc. & 24\,m AUC \\
+\midrule
+No DP                      & 0     & $\infty$ & 0.882 & 0.880 & 0.888 \\
+Clip only ($\sigma = 0$)   & 0     & $\infty$ & 0.841 & 0.846 & 0.882 \\
+DP, batch 16, $\sigma = 2.0$  & 0.250 & 3.97 & 0.748 & 0.697 & 0.811 \\
+DP, batch 64, $\sigma = 1.25$ & 0.039 & 4.02 & 0.816 & 0.802 & 0.854 \\
+DP, batch 16, no node C    & 0.250 & 3.12 & 0.789 & 0.764 & 0.842 \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{0.95\columnwidth}{\scriptsize Two-head network, FedAvg, 590 held-out patients. Bal., Acc.: stage.
+$C = 2.0$. \hlc{No DP used two local epochs per round; the other rows used one.}}
+\end{table}
+
+\begin{table}[t]
+\caption{Clinical Network on Unseen ADNI Sites (Real ADNI)}
+\label{tab:unseen}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Held-out & DP & $\varepsilon$ & 24\,m PR & 24\,m AUC & Stage Bal. \\
+\midrule
+Node (mean) & no  & $\infty$    & $0.736 \pm 0.014$ & $0.842 \pm 0.009$ & $0.774 \pm 0.008$ \\
+15 sites    & no  & $\infty$    & 0.748 & 0.846 & 0.778 \\
+Node (mean) & yes & $\le 4.77$  & $0.698 \pm 0.018$ & $0.835 \pm 0.007$ & $0.737 \pm 0.006$ \\
+15 sites    & yes & 4.62        & 0.711 & 0.830 & 0.732 \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{0.95\columnwidth}{\scriptsize Nodes: trained on the other two and held out in turn (493, 986 and
+1,478 patients). Sites: trained on the other 58 sites. Risk on MCI patients.}
+\end{table}
+
+\section{Results}
+Sections~V-A to V-G use real patient data (ADNI, OASIS)\hlc{, except the SHAP analysis in V-F};
+Section~V-H uses the synthetic cohort.
+
+\subsection{Two-head clinical network (real ADNI)}
+Federated training without noise costs nothing measurable (Table~\ref{tab:single}): stage accuracy is 88.0\%
+against 86.8\% for central training, and the 24-month risk AUC 0.888 against 0.886 (DeLong $p = 0.857$; 95\%
+intervals [0.852, 0.906] and [0.836, 0.932] for FedAvg). With DP at $\varepsilon \le 3.97$, stage accuracy
+falls to 69.7\% (McNemar $p < 10^{-15}$, interval [0.661, 0.732]) and the 24-month AUC to 0.811 (DeLong
+$p = 0.019$). Every error of the central network involves MCI. Removing MMSE and CDR-SB lowers central stage
+accuracy to 63.2\%, so the stage output partly relies on these diagnosis-defining scores, while the 24-month
+AUC stays at 0.897. Adding about 4,300 later-visit rows helps without DP but, under DP, lowers the 12-month
+AUC from 0.778 to 0.569 and weakens the per-patient guarantee, so the platform uses baseline visits only.
+
+\subsection{Why DP costs the stage output more (real ADNI)}
+Clipping alone\hlc{, with one local epoch instead of two,} lowers stage balanced accuracy only from 0.882 to
+0.841 (Table~\ref{tab:dpwhy}), so most of the loss comes from the noise. At batch 16 its SD on each averaged
+gradient is $\sigma C/|B| = 0.25$ per coordinate; at batch 64 with a similar budget it is 0.039, and stage
+accuracy recovers from 69.7\% to 80.2\%. The noise mainly hurts the middle class: \hlc{MCI recall falls the
+most, while AD recall is unchanged.} The risk output is a single binary decision and does not need this
+three-way balance, so it loses less. Dropping the smallest node (256 training patients, sampling rate 0.0625)
+helps less than the larger batch.
+
+\subsection{Unseen ADNI sites (real ADNI)}
+Without DP, the 24-month risk AUC on a held-out node is 0.842 on average (SD 0.009; per node 0.835 to 0.852)
+and 0.846 on the 15 held-out sites (Table~\ref{tab:unseen}), about \hlc{0.05} below the site-mixed test.
+Stage balanced accuracy falls more, from 0.882 to about 0.77, so the stage output depends more on
+site-specific patterns. With DP, results on unseen sites (AUC 0.835 and 0.830, stage 0.737 and 0.732) are
+close to the site-mixed DP results (0.811 and 0.748), probably because the noise already limits how closely
+the model fits any one site.
+
+\begin{table}[t]
+\caption{Results on OASIS (Real Data)}
+\label{tab:oasis}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Model & Task & Acc. & Bal. & AUC \\
+\midrule
+Regional, ADNI only, raw     & CN vs AD   & 0.437 & 0.633 & 0.881 \\
+Regional, ADNI only, site CN & CN vs AD   & 0.937 & 0.800 & 0.881 \\
+Regional, ADNI only, site CN & CN vs imp. & 0.717 & 0.719 & 0.806 \\
+Two-head, 4 clients, no DP   & CN vs AD   & 0.941 & 0.812 & 0.884 \\
+Two-head, 4 clients, no DP   & CN vs imp. & 0.724 & 0.728 & 0.815 \\
+Two-head, 4 clients, DP      & CN vs AD   & 0.886 & 0.765 & 0.821 \\
+Two-head, 4 clients, DP      & CN vs imp. & 0.681 & 0.684 & 0.758 \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{0.95\columnwidth}{\scriptsize Regional: trained on 2,793 ADNI participants, tested on 226 OASIS-1
+participants. Site CN: features z-scored to the site's CN participants. Four clients: three ADNI nodes and
+OASIS; DP $\varepsilon \le 4.8$. AD: CDR $\ge 1$; imp.: CDR $\ge 0.5$.}
+\end{table}
+
+\begin{table}[t]
+\caption{Imaging Models and MRI Ablation (Real ADNI and OASIS)}
+\label{tab:imaging}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Model & Input & Bal. & Acc. & CN/AD AUC \\
+\midrule
+\hlc{Logistic, intensity features} & mixed, $80^3$ & 0.426 & 0.423 & 0.715 \\
+ResNet-10, MedicalNet & mixed, $80^3$ & 0.456 & \hlc{0.419} & 0.742 \\
++ T1 only             & T1, $80^3$    & 0.548 & 0.573 & 0.812 \\
++ MTL crop            & T1, crop      & 0.612 & 0.635 & 0.864 \\
++ ResNet-18, aug.     & T1, crop      & 0.654 & 0.678 & 0.892 \\
+\midrule
+FreeSurfer ensemble   & 181 ROIs      & 0.584 & 0.640 & -- \\
+FreeSurfer SVM        & \hlc{68 ROIs} & --    & --    & 0.958 \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{0.95\columnwidth}{\scriptsize Bal., Acc.: three-class. Mixed: 911 test scans; T1: 605. Crop: $96^3$
+medial temporal lobe at about 1.2\,mm. Last row adds augmentation and balanced sampling. FreeSurfer: 558
+held-out ADNI participants (SVM: CN vs AD, accuracy 0.943).}
+\end{table}
+
+\subsection{External validation on OASIS (real data)}
+The ADNI-trained regional model ranks OASIS-1 participants well (CN versus AD AUC 0.881, against 0.958 on
+ADNI), but its threshold does not transfer: raw accuracy is only 0.437 because the scanner change shifts the
+measurements (Table~\ref{tab:oasis}). Z-scoring to the site's CN participants restores it to 0.937, a local
+calibration that needs labelled controls. The \hlc{intensity-feature model transfers poorly: in
+cross-validation, trained on ADNI alone,} its balanced accuracy is 0.425 on ADNI, 0.405 on OASIS-2 and 0.314
+on OASIS-1, and its CN versus AD AUC falls from 0.740 to 0.572. Likely causes are the single 1.5\,T scanner,
+OASIS Analyze files without an orientation matrix, and the CDR 0.5 label. \hlc{Training on all three cohorts
+gives the best result on ADNI and OASIS-2 (0.452 and 0.471), but on OASIS-1 a model trained on OASIS-1 alone
+does better (0.539 against 0.460).}
+
+With OASIS as a fourth client, ADNI results barely change (stage accuracy 87.6\% against 88.0\%, 24-month AUC
+0.886 against 0.888; with DP 69.8\% and 0.808), so a client with a different scanner and no fluid markers does
+not harm the others. OASIS trains in this setting, so these OASIS results show that one model can serve both
+institutions, not transfer to an unseen one.
+
+\subsection{Imaging and the MRI ablation (real data)}
+The MRI model, a ResNet-18 on T1-weighted medial temporal crops, reaches a three-class balanced accuracy of
+0.654 (chance 0.333) and a CN versus AD AUC of 0.892. Table~\ref{tab:imaging} shows what each design choice
+adds. T1-only input adds the most (0.092), showing that the other contrasts diluted the signal, and a medial
+temporal crop at about 1.2\,mm adds 0.064 by keeping hippocampal detail. A ResNet-18 with augmentation and
+balanced sampling adds the rest. The CNN now exceeds the FreeSurfer ensemble on three classes (0.654 against
+0.584), while the SVM remains better for CN versus AD (0.958); the test sets differ, so this is approximate.
+For the whole-brain ResNet-10, 2.7\% of the top Grad-CAM voxels lie in the AD mask against 1.5\% by chance,
+and maps from different datasets overlap with an IoU of 0.415. We have not yet repeated localisation on this
+model. Most of the remaining error is between CN and MCI, which is hard to separate from structural MRI
+alone.
+
+\begin{table}[t]
+\caption{SHAP Stability Across Privacy Levels (\hlc{Synthetic Cohort})}
+\label{tab:shap}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$\varepsilon$ & $\sigma$ & Sites $\rho$ & Runs $\rho$ & Top-5 Jacc. & Faithf. \\
+\midrule
+$\infty$        & 0   & $0.915 \pm 0.012$ & $0.506 \pm 0.041$ & 0.833 & $-0.242$ \\
+\hlc{8.1}       & 1.2 & $0.912 \pm 0.014$ & $0.418 \pm 0.052$ & 0.750 & $-0.218$ \\
+\hlc{4.3}       & 1.8 & $0.911 \pm 0.016$ & $0.233 \pm 0.068$ & 0.600 & $-0.185$ \\
+\hlc{2.9}       & 2.5 & $0.894 \pm 0.021$ & $0.142 \pm 0.075$ & 0.400 & $-0.134$ \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{0.95\columnwidth}{\scriptsize Binary network \hlc{on the synthetic three-hospital cohort}. Faithf.:
+change in predicted risk when the top five features are replaced with reference values.}
+\end{table}
+
+\begin{table}[t]
+\caption{Communication per Training Run}
+\label{tab:comm}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & Parameters & Message & Run total \\
+\midrule
+Two-head, FedAvg        & 5,765 & 23.1\,kB & 4.15\,MB \\
+Two-head, SCAFF./Adapt. & 5,765 & \hlc{46.1\,kB} & \hlc{8.30\,MB} \\
+Binary MLP, FedAvg      & 1,826 & 7.3\,kB  & 0.44\,MB \\
+Harmonisation sums      & --    & --       & $< 12$\,kB \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{0.95\columnwidth}{\scriptsize \hlc{Model weights as} float32, up- and downlink, three hospitals;
+two-head 30 rounds, binary 10. \hlc{Our JSON transport, which also carries metrics and harmonisation sums,
+measured 13.7\,MB for the two-head FedAvg run.}}
+\end{table}
+
+\subsection{Binary network \hlc{(real ADNI)} and explanation reliability \hlc{(synthetic)}}
+The binary MCI-to-AD network reaches a PR-AUC of 0.759 without DP and 0.719 at $\varepsilon = 4.57$, 2.7
+times the no-skill 0.268, and with 19 inputs under DP neither FedProx (0.693) nor SCAFFOLD (0.691) improves
+on FedAvg (0.694). SHAP agreement between sites barely changes with privacy, from $\rho = 0.915$ to 0.894 at
+\hlc{\mbox{$\varepsilon = 2.9$}} (Table~\ref{tab:shap}). Agreement between runs falls from 0.506 to 0.142, the
+top-five overlap from 0.833 to 0.400, and faithfulness from 0.242 to 0.134. Stronger privacy thus makes a
+single run's explanation less reproducible and less tied to the decision, and below $\varepsilon \approx 5$
+SHAP should be averaged over several runs. Grad-CAM passes the randomisation test: randomising the head
+lowers the IoU between trained and randomised maps to 0.014, and randomising the residual blocks lowers it
+below 0.005. Because the CNN is not trained with DP, Grad-CAM is not yet compared across privacy levels.
+
+\subsection{Cost and communication (real ADNI)}
+One two-head model message is 23.1\,kB, and a 30-round FedAvg run moves 4.15\,MB in total
+(Table~\ref{tab:comm}); SCAFFOLD and FedXAI-Adaptive also send a control variate, which doubles this.
+DP-SGD needs per-example gradients, so its memory grows with batch size times parameters, and a local DP
+round takes 1.18\,s per hospital, about 2.8 times a plain round (SCAFFOLD: 0.49\,s). The adaptive controller
+adds 4.8\,ms per round. At inference, the clinical network takes 1.2\,ms per patient, SHAP 23.4\,ms per
+visit, the ResNet 42.1\,ms per scan and Grad-CAM 86.3\,ms.
+
+\subsection{Synthetic cohort: heterogeneity, aggregation and privacy}
+On the synthetic cohort (no DP, 10 seeds), FedAvg's PR-AUC falls by 0.012 under moderate non-IID data, 0.028
+under quantity skew, 0.047 under strong non-IID data and 0.091 in the severe setting (0.758 to 0.667), while
+AUROC changes less (0.845 to 0.812--0.835). The aggregation algorithms tie: with one local epoch and
+$\eta = 0.05$, the proximal term pulls the weights back by only $\eta\mu$ per step (0.05\% at $\mu = 0.01$),
+and raising $\mu$ to 1 or 5 does not help (PR-AUC 0.679 and 0.648 against 0.683). With five local epochs,
+FedXAI-Adaptive gains 0.031 PR-AUC under severe heterogeneity ($p = 0.06$) and 0.024 under quantity skew
+($p = 0.01$), but FedProx with a fixed $\mu = 1$ does at least as well, so we claim no benefit for the
+adaptive controller. Privacy is cheap under strong non-IID data (PR-AUC $-0.003$ at $\varepsilon = 4.9$) and
+expensive in the severe setting ($-0.103$ at $\varepsilon = 4.1$), where the smallest hospital has only 200
+patients.
+
+\section{Discussion and Conclusion}
+FedXAI trains one network across hospitals without moving records, and it predicts both stage and dementia
+risk from whatever tests a patient has. Federated training matched central training on ADNI, and the risk
+output kept its AUC without the diagnosis-defining scores. DP cost the stage output more than the risk
+output, mainly through noise at small batch sizes, and a batch of 64 recovered most of the loss. On unseen
+ADNI sites, risk prediction lost about \hlc{0.05} in AUC and stage prediction about 0.11 in balanced accuracy.
+A regional model transferred to OASIS in ranking but needed local calibration, and a T1 CNN reached 0.654
+balanced accuracy.
+
+The work has clear limits. All results use research cohorts with selective inclusion and standard protocols,
+and the two-head network was tested on OASIS only as a training client, not as an unseen institution. Stage
+accuracy with all tests is partly circular. The $\varepsilon$ values are record-level and do not cover the
+shared statistics or the centrally trained imaging models. SHAP becomes less reproducible and less faithful as
+$\varepsilon$ falls, and Grad-CAM has not been tested under DP or on the T1 CNN. The aggregation methods tie at
+one local epoch. Next steps are per-patient accounting, secure aggregation, a membership-inference
+evaluation, DP training of the CNN (with GroupNorm in place of BatchNorm), zero-shot testing of the clinical
+network on OASIS, and validation on routine records at partner hospitals. For the MRI model, we expect further
+gains from averaging predictions over the scans of each visit, an ordinal loss that respects the CN--MCI--AD
+order, class thresholds tuned on validation data, ensembles over seeds and test-time augmentation, and 1\,mm
+inputs with nonlinear registration and separate left and right hippocampal patches.
+
+\section*{Acknowledgment}
+Data were obtained from the Alzheimer's Disease Neuroimaging Initiative (ADNI) database (adni.loni.usc.edu).
+OASIS data were provided by the Washington University Alzheimer's Disease Research Center and the OASIS
+project.
+
+\begin{thebibliography}{29}
+
+\bibitem{acosta} J. N. Acosta, G. J. Falcone, P. Rajpurkar, and E. J. Topol, ``Multimodal biomedical
+AI,'' \emph{Nature Medicine}, vol.~28, no.~9, pp. 1773--1784, 2022, doi: 10.1038/s41591-022-01981-2.
+
+\bibitem{adam} M. Adam, A. Albaseer, U. Baroudi, and M. Abdallah, ``Survey of multimodal federated
+learning: Exploring data integration, challenges, and future directions,'' \emph{IEEE Open J. Commun.
+Soc.}, vol.~6, pp. 2510--2538, 2025, doi: 10.1109/OJCOMS.2025.3554537.
+
+\bibitem{amann} J. Amann, A. Blasimme, E. Vayena, D. Frey, and V. I. Madai, ``Explainability for
+artificial intelligence in healthcare: A multidisciplinary perspective,'' \emph{BMC Med. Inform.
+Decis. Mak.}, vol.~20, Art. no. 310, 2020, doi: 10.1186/s12911-020-01332-6.
+
+\bibitem{mcmahan} H. B. McMahan, E. Moore, D. Ramage, S. Hampson, and B. Ag\"uera y Arcas,
+``Communication-efficient learning of deep networks from decentralized data,'' in \emph{Proc.
+AISTATS}, PMLR vol.~54, 2017, pp. 1273--1282.
+
+\bibitem{abadi} M. Abadi, A. Chu, I. Goodfellow, H. B. McMahan, I. Mironov, K. Talwar, and L. Zhang,
+``Deep learning with differential privacy,'' in \emph{Proc. ACM CCS}, 2016, pp. 308--318, doi:
+10.1145/2976749.2978318.
+
+\bibitem{fedprox} T. Li, A. K. Sahu, M. Zaheer, M. Sanjabi, A. Talwalkar, and V. Smith, ``Federated
+optimization in heterogeneous networks,'' in \emph{Proc. Mach. Learn. Syst. (MLSys)}, vol.~2, 2020, pp. 429--450.
+
+\bibitem{gradcam} R. R. Selvaraju, M. Cogswell, A. Das, R. Vedantam, D. Parikh, and D. Batra,
+``Grad-CAM: Visual explanations from deep networks via gradient-based localization,'' in \emph{Proc.
+IEEE ICCV}, 2017, pp. 618--626, doi: 10.1109/ICCV.2017.74.
+
+\bibitem{shap} S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,''
+in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~30, 2017, pp. 4765--4774.
+
+\bibitem{qiu} S. Qiu \emph{et al.}, ``Multimodal deep learning for Alzheimer's disease dementia
+assessment,'' \emph{Nature Commun.}, vol.~13, Art. no. 3404, 2022, doi: 10.1038/s41467-022-31037-5.
+
+\bibitem{zhang} D. Zhang and D. Shen, ``Multi-modal multi-task learning for joint prediction of multiple
+regression and classification variables in Alzheimer's disease,'' \emph{NeuroImage}, vol.~59, no.~2,
+pp. 895--907, 2012, doi: 10.1016/j.neuroimage.2011.09.069.
+
+\bibitem{thung} K.-H. Thung, C.-Y. Wee, P.-T. Yap, and D. Shen, ``Neurodegenerative disease diagnosis
+using incomplete multi-modality data via matrix shrinkage and completion,'' \emph{NeuroImage}, vol.~91,
+pp. 386--400, 2014, doi: 10.1016/j.neuroimage.2014.01.033.
+
+\bibitem{fedvc} I. Shahzad, J. Ouyang, and S. U. R. Khan, ``FedVC-ADDiM: A federated learning framework
+for diagnosis of Alzheimer disease using deep learning,'' \emph{Multimedia Systems}, vol.~32, Art. no.
+161, 2026, doi: 10.1007/s00530-026-02229-6.
+
+\bibitem{med3d} S. Chen, K. Ma, and Y. Zheng, ``Med3D: Transfer learning for 3D medical image
+analysis,'' arXiv:1904.00625, 2019.
+
+\bibitem{wen} J. Wen \emph{et al.}, ``Convolutional neural networks for classification of Alzheimer's
+disease: Overview and reproducible evaluation,'' \emph{Med. Image Anal.}, vol.~63, Art. no. 101694,
+2020, doi: 10.1016/j.media.2020.101694.
+
+\bibitem{scaffold} S. P. Karimireddy, S. Kale, M. Mohri, S. J. Reddi, S. U. Stich, and A. T. Suresh,
+``SCAFFOLD: Stochastic controlled averaging for federated learning,'' in \emph{Proc. ICML}, PMLR
+vol.~119, 2020, pp. 5132--5143.
+
+\bibitem{dcombat} A. A. Chen, C. Luo, Y. Chen, R. T. Shinohara, and H. Shou, ``Privacy-preserving
+harmonization via distributed ComBat,'' \emph{NeuroImage}, vol.~248, Art. no. 118822, 2022, doi:
+10.1016/j.neuroimage.2021.118822.
+
+\bibitem{jahan} S. Jahan \emph{et al.}, ``Federated explainable AI-based Alzheimer's disease prediction
+with multimodal data,'' \emph{IEEE Access}, vol.~13, pp. 43435--43454, 2025, doi:
+10.1109/ACCESS.2025.3547343.
+
+\bibitem{jin} W. Jin, X. Li, and G. Hamarneh, ``Evaluating explainable AI on a multi-modal medical
+imaging task: Can existing algorithms fulfill clinical requirements?'' in \emph{Proc. AAAI}, vol.~36,
+no.~11, 2022, pp. 11945--11953, doi: 10.1609/aaai.v36i11.21452.
+
+\bibitem{fastsurfer} L. Henschel, S. Conjeti, S. Estrada, K. Diers, B. Fischl, and M. Reuter,
+``FastSurfer: A fast and accurate deep learning based neuroimaging pipeline,'' \emph{NeuroImage},
+vol.~219, Art. no. 117012, 2020, doi: 10.1016/j.neuroimage.2020.117012.
+
+\bibitem{combat} W. E. Johnson, C. Li, and A. Rabinovic, ``Adjusting batch effects in microarray
+expression data using empirical Bayes methods,'' \emph{Biostatistics}, vol.~8, no.~1, pp. 118--127,
+2007, doi: 10.1093/biostatistics/kxj037.
+
+\bibitem{mironov} I. Mironov, K. Talwar, and L. Zhang, ``R\'enyi differential privacy of the sampled
+Gaussian mechanism,'' arXiv:1908.10530, 2019.
+
+\bibitem{guo} C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, ``On calibration of modern neural
+networks,'' in \emph{Proc. ICML}, PMLR vol.~70, 2017, pp. 1321--1330.
+
+\bibitem{platt} J. C. Platt, ``Probabilistic outputs for support vector machines and comparisons to
+regularized likelihood methods,'' in \emph{Advances in Large Margin Classifiers}. Cambridge, MA, USA:
+MIT Press, 1999, pp. 61--74.
+
+\bibitem{adni} R. C. Petersen \emph{et al.}, ``Alzheimer's Disease Neuroimaging Initiative (ADNI):
+Clinical characterization,'' \emph{Neurology}, vol.~74, no.~3, pp. 201--209, 2010, doi:
+10.1212/WNL.0b013e3181cb3e25.
+
+\bibitem{oasis1} D. S. Marcus, T. H. Wang, J. Parker, J. G. Csernansky, J. C. Morris, and R. L.
+Buckner, ``Open Access Series of Imaging Studies (OASIS): Cross-sectional MRI data in young, middle
+aged, nondemented, and demented older adults,'' \emph{J. Cogn. Neurosci.}, vol.~19, no.~9, pp.
+1498--1507, 2007, doi: 10.1162/jocn.2007.19.9.1498.
+
+\bibitem{oasis2} D. S. Marcus, A. F. Fotenos, J. G. Csernansky, J. C. Morris, and R. L. Buckner, ``Open
+Access Series of Imaging Studies: Longitudinal MRI data in nondemented and demented older adults,''
+\emph{J. Cogn. Neurosci.}, vol.~22, no.~12, pp. 2677--2684, 2010, doi: 10.1162/jocn.2009.21407.
+
+\bibitem{adebayo} J. Adebayo, J. Gilmer, M. Muelly, I. Goodfellow, M. Hardt, and B. Kim, Sanity checks for
+saliency maps,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~31, 2018, pp. 9505--9515.
+
+\bibitem{delong} E. R. DeLong, D. M. DeLong, and D. L. Clarke-Pearson, Comparing the areas under two or more
+correlated receiver operating characteristic curves: A nonparametric approach,'' \emph{Biometrics}, vol.~44,
+no.~3, pp. 837--845, 1988.
+
+\bibitem{mcnemar} Q. McNemar, Note on the sampling error of the difference between correlated proportions or
+percentages,'' \emph{Psychometrika}, vol.~12, no.~2, pp. 153--157, 1947.
+
+\end{thebibliography}
+
+
+\end{document}
