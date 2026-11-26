@@ -219,7 +219,21 @@ may be right if the node sizes differ; verify it.
 **Binary MCI→AD network on ADNI:** FedAvg + DP balanced accuracy 0.760 (sens. 0.84 / spec. 0.68) ✔;
 no DP 0.785 ✔; 19 inputs + DP 0.760 ✔.
 
-__ADAPTIVE__
+**New: aggregation algorithms with and without DP (two-head network, synthetic sites cohort, 5 seeds,
+30 rounds; DP σ = 2.0, ε = 4.77).** The paper reports no balanced accuracy for these, so this is a
+new measurement, not a check (`docs/reports/reviewer_analyses/algorithms_dp_unified.json`).
+
+| algorithm | stage bal. acc., no DP | stage bal. acc., DP | change vs FedAvg under DP | stage AUC, DP | 24-month AUC, DP |
+|---|---|---|---|---|---|
+| FedAvg | 0.885 | 0.800 | n/a | 0.932 | 0.771 |
+| FedProx (μ = 0.01) | 0.884 | 0.799 | −0.001 (p = 0.22) | 0.932 | 0.772 |
+| SCAFFOLD | 0.873 | 0.753 | **−0.047 (p = 0.015)** | 0.887 | 0.715 |
+| FedXAI-Adaptive | 0.876 | 0.754 | **−0.046 (p = 0.010)** | 0.888 | 0.715 |
+
+Under DP, SCAFFOLD and FedXAI-Adaptive are significantly worse than FedAvg. Both rely on SCAFFOLD's
+control variates, which are built from noisy DP gradients. Without DP the gap is small (−0.012 and
+−0.008). This supports the paper's choice of FedAvg. It is also a point a reviewer may raise if the
+adaptive variant is presented as a contribution: it should not be recommended for DP training.
 
 ---
 
